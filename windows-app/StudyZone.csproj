@@ -1,31 +1,32 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFrameworks>net8.0-windows;net48</TargetFrameworks>
+    <!-- Windows 10 (2004+) / Windows 11 / future Windows x64 ONLY -->
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
     <UseWPF>true</UseWPF>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>StudyZone</AssemblyName>
     <RootNamespace>StudyZone</RootNamespace>
-    <Version>1.0.0</Version>
+    <ApplicationIcon>Assets\StudyZone.ico</ApplicationIcon>
+    <Version>2.0.0</Version>
+    <AssemblyVersion>2.0.0.0</AssemblyVersion>
+    <FileVersion>2.0.0.0</FileVersion>
     <Authors>Kajol Sardar</Authors>
     <Company>Study Zone</Company>
-    <Product>Study Zone</Product>
-    <Description>Lightweight Universal Windows Ebook &amp; PDF Reader (Windows 7 SP1 to Windows 11+)</Description>
+    <Product>Study Zone — Ebook &amp; PDF Reader</Product>
+    <Description>Lightweight Windows 10/11+ Ebook &amp; PDF Reader with native WinRT PDF rendering, full-page pixel color inversion, EPUB/CBZ/FB2/TXT/RTF/HTML support, and offline-first library.</Description>
+    <Copyright>Created by Kajol Sardar · App Developer: Kajol Sir</Copyright>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <TieredPGO>true</TieredPGO>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
   </PropertyGroup>
 
-  <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0-windows'">
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <PublishSingleFile>false</PublishSingleFile>
-  </PropertyGroup>
-
-  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
-    <Reference Include="System.IO.Compression" />
-    <Reference Include="System.IO.Compression.FileSystem" />
-    <Reference Include="System.Net.Http" />
-    <Reference Include="System.Xml" />
-    <Reference Include="System.Xml.Linq" />
+  <ItemGroup>
+    <Resource Include="Assets\StudyZone.ico" />
+    <Resource Include="Assets\StudyZone.png" />
   </ItemGroup>
 </Project>

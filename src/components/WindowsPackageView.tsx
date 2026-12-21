@@ -31,10 +31,10 @@ export function WindowsPackageView() {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <h1 className="text-[28px] font-bold tracking-tight text-slate-950 dark:text-white leading-tight">
-              Windows Desktop App &amp; EXE গাইড
+              Windows 10 / 11 Desktop App &amp; EXE গাইড
             </h1>
             <p className="text-[13.5px] text-slate-600 dark:text-slate-400 mt-1">
-              Windows 7 SP1 / 8 / 8.1 / 10 / 11 ও ভবিষ্যৎ Windows সাপোর্ট · GitHub Actions ফ্রি বিল্ড
+              Windows 10, Windows 11 ও পরবর্তী Windows (64-bit) · Self-Contained .EXE · Real App Icon &amp; Native PDF
             </p>
           </div>
           <button
@@ -54,11 +54,11 @@ export function WindowsPackageView() {
             <MonitorCheck className="w-5 h-5 accent-text shrink-0 mt-0.5" />
             <div>
               <h2 className="text-[15px] font-semibold text-slate-900 dark:text-white">
-                Windows 10, 11 ও পরবর্তী ভার্সন (64-bit)
+                Setup Installer (Recommended · Win 10 / 11+)
               </h2>
               <p className="text-[13px] font-mono accent-text mt-1">StudyZone_Setup_Win10_11_x64.exe</p>
               <p className="text-[12.5px] text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
-                আধুনিক .NET 8 WPF ইঞ্জিন — দ্রুত চালু হয় এবং Mica, Blur Glass ও হার্ডওয়্যার অ্যাক্সিলারেশন সাপোর্ট করে। (Windows 12 এখনো আনুষ্ঠানিকভাবে রিলিজ হয়নি; তবে .NET 8 / WPF ভবিষ্যৎ Windows-এও স্বাভাবিকভাবে চলবে।)
+                Self-contained .NET 8 WPF ইনস্টলার — আলাদা .NET ইনস্টল করা লাগবে না। Study Zone আইকন, ডেস্কটপ শর্টকাট, ফাইল অ্যাসোসিয়েশন, Native Windows PDF ইঞ্জিন (Full Color Inversion সহ), EPUB, CBZ, FB2, HTML, RTF, TXT, MD সাপোর্ট।
               </p>
             </div>
           </div>
@@ -67,11 +67,11 @@ export function WindowsPackageView() {
             <MonitorCheck className="w-5 h-5 accent-text shrink-0 mt-0.5" />
             <div>
               <h2 className="text-[15px] font-semibold text-slate-900 dark:text-white">
-                Windows 7 SP1, 8, 8.1, 10, 11 (Universal)
+                Portable Version (No Install Required)
               </h2>
-              <p className="text-[13px] font-mono accent-text mt-1">StudyZone_Setup_Win7_8_Legacy.exe</p>
+              <p className="text-[13px] font-mono accent-text mt-1">StudyZone_Portable_Win10_11_x64.zip</p>
               <p className="text-[12.5px] text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
-                .NET Framework 4.8 WPF দিয়ে তৈরি হওয়ায় পুরনো পিসি ও Windows 7 SP1 / 8 / 8.1 (32-bit ও 64-bit) সহ সব Windows-এ ইনস্টল করে চালানো যাবে।
+                ZIP আনজিপ করেই সরাসরি <strong>StudyZone.exe</strong> ডাবল-ক্লিক করে চালাতে পারবেন — Windows 10, Windows 11 এবং ভবিষ্যৎ 64-bit Windows-এ সম্পূর্ণ অফলাইনে চলে।
               </p>
             </div>
           </div>
@@ -99,7 +99,7 @@ export function WindowsPackageView() {
           <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-[13.5px] leading-relaxed text-slate-800 dark:text-slate-100">
             <strong className="text-emerald-700 dark:text-emerald-300">সরাসরি GitHub Sync চালু আছে:</strong>{' '}
             এই প্রজেক্টের মূল ফোল্ডারেই এখন <span className="font-mono text-[12.5px]">windows-app/</span> এবং{' '}
-            <span className="font-mono text-[12.5px]">.github/workflows/build-windows.yml</span> যুক্ত করা আছে। তাই আলাদা করে ZIP আপলোড না করেই AI Studio থেকে সরাসরি <strong>GitHub Sync</strong> করলে GitHub-এর <strong>Actions</strong> ও <strong>Releases</strong> ট্যাবে ২টি <span className="font-mono text-[12.5px]">.exe</span> ইনস্টলার অটোমেটিক তৈরি হয়ে যাবে!
+            <span className="font-mono text-[12.5px]">.github/workflows/build-windows.yml</span> যুক্ত করা আছে। তাই আলাদা করে ZIP আপলোড না করেই AI Studio থেকে সরাসরি <strong>GitHub Sync</strong> করলে GitHub-এর <strong>Actions</strong> ও <strong>Releases</strong> ট্যাবে <strong>Setup .exe</strong> ও <strong>Portable .zip</strong> অটোমেটিক তৈরি হয়ে যাবে!
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-[13.5px] leading-relaxed">
@@ -141,13 +141,13 @@ export function WindowsPackageView() {
             <div className="p-4 rounded-xl bg-white/55 dark:bg-white/5 border border-slate-900/8 dark:border-white/10">
               <p className="text-[12px] font-mono font-semibold accent-text">ধাপ ৬ · EXE ডাউনলোড ও Windows-এ Install</p>
               <p className="mt-1.5 text-slate-800 dark:text-slate-200">
-                সবুজ টিক দেওয়া রান-এর ওপর ক্লিক করে নিচে <strong>Artifacts</strong> অংশে যান। <strong>StudyZone_Windows_Installers</strong>-এ ক্লিক করে ZIP নামান, Extract করুন এবং আপনার Windows অনুযায়ী <span className="font-mono">.exe</span> ডাবল-ক্লিক করে Install করুন!
+                সবুজ টিক দেওয়া রান-এর ওপর ক্লিক করে নিচে <strong>Artifacts</strong> অথবা ডান পাশের <strong>Releases</strong> অংশে যান। <strong>StudyZone_Setup_Win10_11_x64.exe</strong> ডাউনলোড করে ডাবল-ক্লিক করলেই ইনস্টল হয়ে যাবে!
               </p>
             </div>
           </div>
 
           <p className="text-[12.5px] text-slate-500 dark:text-slate-400">
-            টিপস: Windows 7/8-এ যদি কখনো <strong>.NET Framework 4.8</strong> চায়, তবে Microsoft-এর অফিসিয়াল সাইট থেকে ফ্রিতে ডাউনলোড করে নিলেই সাথে সাথে চলবে।
+            টিপস: যেহেতু এটি <strong>Self-Contained Windows 10/11+ x64</strong> বিল্ড, তাই আলাদা করে .NET Runtime ইনস্টল করতে হবে না—সরাসরি ইনস্টল করেই চালাতে পারবেন।
           </p>
         </section>
 

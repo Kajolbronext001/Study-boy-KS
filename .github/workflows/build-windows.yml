@@ -1,4 +1,4 @@
-name: Build Study Zone Windows Installers
+name: Build Study Zone Windows 10/11 EXE
 
 on:
   push:
@@ -16,51 +16,73 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Verify app icon exists
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "windows-app/Assets/StudyZone.ico")) {
+            throw "Missing windows-app/Assets/StudyZone.ico"
+          }
+          if (-not (Test-Path "windows-app/Assets/StudyZone.png")) {
+            throw "Missing windows-app/Assets/StudyZone.png"
+          }
+          Write-Host "Study Zone icon assets verified!"
+
       - name: Setup .NET 8 SDK
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
 
+      - name: Restore Windows 10/11 project
+        run: dotnet restore windows-app/StudyZone.csproj -r win-x64
+
+      - name: Publish Self-Contained StudyZone.exe (Windows 10 / 11 / Future x64)
+        run: dotnet publish windows-app/StudyZone.csproj -c Release -r win-x64 --self-contained true --no-restore -o publish/win10-11-x64
+
+      - name: Ensure artifacts folder exists
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+
+      - name: Create Portable ZIP package
+        shell: pwsh
+        run: Compress-Archive -Path "publish/win10-11-x64/*" -DestinationPath "artifacts/StudyZone_Portable_Win10_11_x64.zip" -Force
+
       - name: Install Inno Setup 6
-        run: choco install innosetup --no-progress -y
-
-      - name: Publish Modern Build (Windows 10 / 11 / Future x64)
-        run: dotnet publish windows-app/StudyZone.csproj -c Release -f net8.0-windows -r win-x64 --self-contained false -o publish/win10-11-x64
-
-      - name: Publish Universal Legacy Build (Windows 7 SP1 / 8 / 8.1 / 10 / 11)
-        run: dotnet publish windows-app/StudyZone.csproj -c Release -f net48 -o publish/win7-8-legacy
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --no-progress -y
+          }
 
       - name: Build StudyZone_Setup_Win10_11_x64.exe
         run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" windows-app\Installer\StudyZone_Modern.iss'
 
-      - name: Build StudyZone_Setup_Win7_8_Legacy.exe
-        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" windows-app\Installer\StudyZone_Legacy_Win7_8.iss'
-
-      - name: Show actual installer sizes
+      - name: Log actual build output sizes
         shell: pwsh
         run: |
-          Get-ChildItem "artifacts/*.exe" | ForEach-Object {
+          Get-ChildItem "artifacts/*" | ForEach-Object {
             $mb = [math]::Round($_.Length / 1MB, 2)
             Write-Host "$($_.Name): $mb MB ($($_.Length) bytes)"
           }
 
-      - name: Upload Windows EXE Artifacts
+      - name: Upload Windows EXE & Portable Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: StudyZone_Windows_Installers
-          path: artifacts/*.exe
+          name: StudyZone_Win10_11_x64
+          path: artifacts/*
           retention-days: 90
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: Study Zone Windows Installers (v1.0.${{ github.run_number }})
+          tag_name: v2.0.${{ github.run_number }}
+          name: Study Zone v2.0.${{ github.run_number }} — Windows 10/11 x64
           body: |
-            Automatic Windows installer build for **Study Zone** by Kajol Sardar / Kajol Sir.
+            Automatic self-contained **Windows 10 / 11 / Future (64-bit)** build for **Study Zone** by Kajol Sardar / Kajol Sir.
 
-            - **Windows 10 / 11 / Future (64-bit):** `StudyZone_Setup_Win10_11_x64.exe`
-            - **Windows 7 SP1 / 8 / 8.1 / 10 / 11:** `StudyZone_Setup_Win7_8_Legacy.exe`
-          files: artifacts/*.exe
+            - **Installer (Recommended):** `StudyZone_Setup_Win10_11_x64.exe` (no separate .NET install needed!)
+            - **Portable ZIP:** `StudyZone_Portable_Win10_11_x64.zip` (unzip and run `StudyZone.exe`)
+
+            Supports PDF (native Windows WinRT rendering + full-page pixel inversion), EPUB, CBZ, FB2, HTML, RTF, TXT, MD, CSV, JSON, and XML.
+          files: artifacts/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

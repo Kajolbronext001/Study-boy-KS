@@ -26,11 +26,16 @@ export function classifyFileExtension(fileName: string): FormatClassification {
       return { supported: true, format: 'EPUB', extension: ext };
     case 'txt':
     case 'md':
+    case 'log':
+    case 'csv':
+    case 'json':
+    case 'xml':
       return { supported: true, format: 'TXT', extension: ext };
     case 'rtf':
       return { supported: true, format: 'RTF', extension: ext };
     case 'html':
     case 'htm':
+    case 'xhtml':
       return { supported: true, format: 'HTML', extension: ext };
     case 'fb2':
       return { supported: true, format: 'FB2', extension: ext };
