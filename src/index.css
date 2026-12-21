@@ -1,0 +1,406 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-serif: "Lora", Georgia, Cambria, serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-fluent-accent: #0067c0;
+  --color-fluent-accent-dark: #4cc2ff;
+}
+
+/* Base Day Mode (Light) tokens */
+:root {
+  --mica-base: #eaf0f8;
+  --mica-layer: rgba(255, 255, 255, 0.72);
+  --mica-elevated: rgba(255, 255, 255, 0.88);
+  --mica-solid: #ffffff;
+  --mica-border: rgba(15, 23, 42, 0.085);
+  --mica-border-strong: rgba(15, 23, 42, 0.14);
+  --text-primary: #141923;
+  --text-secondary: #4a5568;
+  --text-muted: #64748b;
+  --panel-blur: 22px;
+  --panel-sat: 145%;
+  --panel-shadow: 0 12px 32px -12px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+
+  /* Default Sapphire accent */
+  --accent: #0067c0;
+  --accent-hover: #0055a0;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(0, 103, 192, 0.12);
+  --accent-glow: rgba(0, 103, 192, 0.35);
+  --accent-secondary: #0ea5e9;
+}
+
+/* Dark Mode tokens */
+.dark {
+  --mica-base: #0d1118;
+  --mica-layer: rgba(21, 27, 38, 0.68);
+  --mica-elevated: rgba(26, 33, 46, 0.86);
+  --mica-solid: #171d28;
+  --mica-border: rgba(255, 255, 255, 0.1);
+  --mica-border-strong: rgba(255, 255, 255, 0.18);
+  --text-primary: #f1f5f9;
+  --text-secondary: #c0cad8;
+  --text-muted: #8b98ab;
+  --panel-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+
+  --accent: #4cc2ff;
+  --accent-hover: #70d0ff;
+  --accent-fg: #0b111c;
+  --accent-soft: rgba(76, 194, 255, 0.15);
+  --accent-glow: rgba(76, 194, 255, 0.42);
+  --accent-secondary: #a855f7;
+}
+
+/* Color Mode — vivid harmonious aurora gradient backdrop */
+html[data-color-mode="color"] {
+  --mica-base: #e3ebfa;
+  --mica-layer: rgba(255, 255, 255, 0.56);
+  --mica-elevated: rgba(255, 255, 255, 0.78);
+  --mica-border: rgba(255, 255, 255, 0.62);
+  --panel-blur: 30px;
+  --panel-sat: 185%;
+  --panel-shadow: 0 14px 36px -14px rgba(56, 78, 168, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.82);
+}
+
+html.dark[data-color-mode="color"] {
+  --mica-base: #0c1020;
+  --mica-layer: rgba(22, 28, 52, 0.58);
+  --mica-elevated: rgba(26, 33, 62, 0.8);
+  --mica-border: rgba(165, 195, 255, 0.22);
+}
+
+/* Accent Color System */
+html[data-accent="cyan"] {
+  --accent: #0891b2;
+  --accent-hover: #0e7490;
+  --accent-soft: rgba(8, 145, 178, 0.14);
+  --accent-glow: rgba(6, 182, 212, 0.44);
+  --accent-secondary: #38bdf8;
+}
+html.dark[data-accent="cyan"] {
+  --accent: #22d3ee;
+  --accent-hover: #67e8f9;
+  --accent-fg: #06181f;
+  --accent-soft: rgba(34, 211, 238, 0.16);
+  --accent-glow: rgba(34, 211, 238, 0.5);
+}
+
+html[data-accent="violet"] {
+  --accent: #7c3aed;
+  --accent-hover: #6d28d9;
+  --accent-soft: rgba(124, 58, 237, 0.14);
+  --accent-glow: rgba(139, 92, 246, 0.44);
+  --accent-secondary: #ec4899;
+}
+html.dark[data-accent="violet"] {
+  --accent: #a78bfa;
+  --accent-hover: #c4b5fd;
+  --accent-fg: #140b2a;
+  --accent-soft: rgba(167, 139, 250, 0.17);
+  --accent-glow: rgba(167, 139, 250, 0.52);
+}
+
+html[data-accent="emerald"] {
+  --accent: #059669;
+  --accent-hover: #047857;
+  --accent-soft: rgba(5, 150, 105, 0.14);
+  --accent-glow: rgba(16, 185, 129, 0.42);
+  --accent-secondary: #0ea5e9;
+}
+html.dark[data-accent="emerald"] {
+  --accent: #34d399;
+  --accent-hover: #6ee7b7;
+  --accent-fg: #042117;
+  --accent-soft: rgba(52, 211, 153, 0.16);
+  --accent-glow: rgba(52, 211, 153, 0.46);
+}
+
+html[data-accent="amber"] {
+  --accent: #d97706;
+  --accent-hover: #b45309;
+  --accent-soft: rgba(217, 119, 6, 0.14);
+  --accent-glow: rgba(245, 158, 11, 0.44);
+  --accent-secondary: #f97316;
+}
+html.dark[data-accent="amber"] {
+  --accent: #fbbf24;
+  --accent-hover: #fcd34d;
+  --accent-fg: #1f1302;
+  --accent-soft: rgba(251, 191, 36, 0.16);
+  --accent-glow: rgba(251, 191, 36, 0.48);
+}
+
+html[data-accent="rose"] {
+  --accent: #e11d48;
+  --accent-hover: #be123c;
+  --accent-soft: rgba(225, 29, 72, 0.13);
+  --accent-glow: rgba(244, 63, 94, 0.44);
+  --accent-secondary: #a855f7;
+}
+html.dark[data-accent="rose"] {
+  --accent: #fb7185;
+  --accent-hover: #fda4af;
+  --accent-fg: #26060d;
+  --accent-soft: rgba(251, 113, 133, 0.16);
+  --accent-glow: rgba(251, 113, 133, 0.5);
+}
+
+/* UI Style: Blur Glass (Extra Frosted Acrylic) */
+html[data-ui-style="blurGlass"] {
+  --panel-blur: 32px;
+  --panel-sat: 180%;
+  --mica-layer: rgba(255, 255, 255, 0.56);
+  --mica-elevated: rgba(255, 255, 255, 0.78);
+  --mica-border: rgba(255, 255, 255, 0.58);
+}
+html.dark[data-ui-style="blurGlass"] {
+  --mica-layer: rgba(18, 24, 36, 0.52);
+  --mica-elevated: rgba(22, 30, 44, 0.76);
+  --mica-border: rgba(255, 255, 255, 0.14);
+}
+
+/* UI Style: Neon Gaming (Crisp luminous dark-glass edge glow) */
+html[data-ui-style="neonGaming"] {
+  --panel-blur: 24px;
+  --panel-sat: 165%;
+  --mica-border: color-mix(in srgb, var(--accent) 40%, transparent);
+  --panel-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent),
+    0 12px 32px -12px color-mix(in srgb, var(--accent) 32%, transparent),
+    0 2px 10px rgba(0, 0, 0, 0.25);
+}
+html.dark[data-ui-style="neonGaming"] {
+  --mica-base: #070a12;
+  --mica-layer: rgba(12, 16, 29, 0.72);
+  --mica-elevated: rgba(15, 20, 36, 0.88);
+  --mica-border: color-mix(in srgb, var(--accent) 48%, transparent);
+  --panel-shadow:
+    0 0 18px -6px color-mix(in srgb, var(--accent) 42%, transparent),
+    0 18px 40px -16px rgba(0, 0, 0, 0.75),
+    inset 0 1px 0 color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+/* UI Style: Fluent Classic */
+html[data-ui-style="fluent"] {
+  --panel-blur: 14px;
+  --panel-sat: 120%;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    font-family: var(--font-sans);
+    background-color: var(--mica-base);
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  button,
+  a,
+  select,
+  input[type="range"] {
+    cursor: pointer;
+  }
+}
+
+/* Ambient Backdrop Canvas */
+.mica-canvas {
+  background-color: var(--mica-base);
+  background-image:
+    radial-gradient(at 10% 8%, color-mix(in srgb, var(--accent) 16%, transparent) 0px, transparent 48%),
+    radial-gradient(at 90% 14%, color-mix(in srgb, var(--accent-secondary) 14%, transparent) 0px, transparent 46%),
+    radial-gradient(at 72% 92%, color-mix(in srgb, var(--accent) 12%, transparent) 0px, transparent 52%);
+}
+
+html[data-color-mode="color"] .mica-canvas {
+  background-image:
+    radial-gradient(at 8% 10%, rgba(56, 189, 248, 0.36) 0px, transparent 48%),
+    radial-gradient(at 88% 10%, rgba(168, 85, 247, 0.30) 0px, transparent 46%),
+    radial-gradient(at 18% 92%, rgba(45, 212, 191, 0.28) 0px, transparent 50%),
+    radial-gradient(at 82% 88%, rgba(244, 114, 182, 0.26) 0px, transparent 48%);
+}
+
+html.dark[data-color-mode="color"] .mica-canvas {
+  background-image:
+    radial-gradient(at 8% 8%, rgba(34, 211, 238, 0.24) 0px, transparent 46%),
+    radial-gradient(at 92% 14%, rgba(168, 85, 247, 0.26) 0px, transparent 48%),
+    radial-gradient(at 18% 92%, rgba(16, 185, 129, 0.20) 0px, transparent 48%),
+    radial-gradient(at 84% 90%, rgba(244, 63, 94, 0.18) 0px, transparent 46%);
+}
+
+html[data-ui-style="blurGlass"] .mica-canvas {
+  background-image:
+    radial-gradient(at 14% 12%, color-mix(in srgb, var(--accent) 26%, transparent) 0px, transparent 44%),
+    radial-gradient(at 88% 18%, color-mix(in srgb, var(--accent-secondary) 22%, transparent) 0px, transparent 46%),
+    radial-gradient(at 52% 94%, color-mix(in srgb, var(--accent) 18%, transparent) 0px, transparent 50%);
+}
+
+html[data-ui-style="neonGaming"] .mica-canvas {
+  background-image:
+    radial-gradient(at 6% 4%, color-mix(in srgb, var(--accent) 28%, transparent) 0px, transparent 42%),
+    radial-gradient(at 94% 12%, color-mix(in srgb, var(--accent-secondary) 26%, transparent) 0px, transparent 44%),
+    radial-gradient(at 50% 98%, color-mix(in srgb, var(--accent) 20%, transparent) 0px, transparent 48%);
+}
+
+/* Frosted Acrylic / Neon Surface Classes */
+.acrylic-panel {
+  background-color: var(--mica-layer);
+  backdrop-filter: blur(var(--panel-blur)) saturate(var(--panel-sat));
+  -webkit-backdrop-filter: blur(var(--panel-blur)) saturate(var(--panel-sat));
+  border: 1px solid var(--mica-border);
+  box-shadow: var(--panel-shadow);
+}
+
+.acrylic-elevated {
+  background-color: var(--mica-elevated);
+  backdrop-filter: blur(calc(var(--panel-blur) + 6px)) saturate(calc(var(--panel-sat) + 10%));
+  -webkit-backdrop-filter: blur(calc(var(--panel-blur) + 6px)) saturate(calc(var(--panel-sat) + 10%));
+  border: 1px solid var(--mica-border);
+  box-shadow:
+    var(--panel-shadow),
+    0 20px 44px -16px rgba(15, 23, 42, 0.24);
+}
+
+.accent-btn {
+  background-color: var(--accent);
+  color: var(--accent-fg);
+  transition: background-color 150ms ease, box-shadow 180ms ease, transform 120ms ease;
+}
+
+.accent-btn:hover {
+  background-color: var(--accent-hover);
+}
+
+html[data-ui-style="neonGaming"] .accent-btn {
+  box-shadow: 0 0 18px -2px var(--accent-glow);
+}
+
+.accent-active-bg {
+  background-color: var(--accent-soft);
+  color: var(--accent);
+}
+
+html[data-ui-style="neonGaming"] .accent-active-bg {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent), 0 0 14px -4px var(--accent-glow);
+}
+
+.accent-text {
+  color: var(--accent);
+}
+
+.accent-bar {
+  background-color: var(--accent);
+}
+
+html[data-ui-style="neonGaming"] .accent-bar {
+  box-shadow: 0 0 10px var(--accent-glow);
+}
+
+.accent-border-active {
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
+  color: var(--accent);
+}
+
+html[data-ui-style="neonGaming"] .accent-border-active {
+  box-shadow: 0 0 16px -4px var(--accent-glow);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Fluent slim scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.3);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.52);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Fluent range slider */
+input[type="range"].fluent-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--mica-border-strong);
+  outline: none;
+}
+
+input[type="range"].fluent-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: var(--accent);
+  border: 3px solid var(--mica-solid);
+  box-shadow: 0 1px 6px var(--accent-glow);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+input[type="range"].fluent-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.14);
+}
+
+input[type="range"].fluent-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: var(--accent);
+  border: 3px solid var(--mica-solid);
+  box-shadow: 0 1px 6px var(--accent-glow);
+}
+
+@keyframes modalIn {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-modal-in {
+  animation: modalIn 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.text-balance {
+  text-wrap: balance;
+}

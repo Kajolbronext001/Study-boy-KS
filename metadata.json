@@ -1,0 +1,6 @@
+{
+  "name": "Study Zone",
+  "description": "Premium lightweight Windows 11-inspired Ebook & PDF Reader with full-page color inversion, smart library, distraction-free reading, and C# .NET 8 WPF installer source package.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
