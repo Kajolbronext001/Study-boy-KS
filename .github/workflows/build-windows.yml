@@ -1,0 +1,66 @@
+name: Build Study Zone Windows Installers
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-exe:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Install Inno Setup 6
+        run: choco install innosetup --no-progress -y
+
+      - name: Publish Modern Build (Windows 10 / 11 / Future x64)
+        run: dotnet publish windows-app/StudyZone.csproj -c Release -f net8.0-windows -r win-x64 --self-contained false -o publish/win10-11-x64
+
+      - name: Publish Universal Legacy Build (Windows 7 SP1 / 8 / 8.1 / 10 / 11)
+        run: dotnet publish windows-app/StudyZone.csproj -c Release -f net48 -o publish/win7-8-legacy
+
+      - name: Build StudyZone_Setup_Win10_11_x64.exe
+        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" windows-app\Installer\StudyZone_Modern.iss'
+
+      - name: Build StudyZone_Setup_Win7_8_Legacy.exe
+        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" windows-app\Installer\StudyZone_Legacy_Win7_8.iss'
+
+      - name: Show actual installer sizes
+        shell: pwsh
+        run: |
+          Get-ChildItem "artifacts/*.exe" | ForEach-Object {
+            $mb = [math]::Round($_.Length / 1MB, 2)
+            Write-Host "$($_.Name): $mb MB ($($_.Length) bytes)"
+          }
+
+      - name: Upload Windows EXE Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: StudyZone_Windows_Installers
+          path: artifacts/*.exe
+          retention-days: 90
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Study Zone Windows Installers (v1.0.${{ github.run_number }})
+          body: |
+            Automatic Windows installer build for **Study Zone** by Kajol Sardar / Kajol Sir.
+
+            - **Windows 10 / 11 / Future (64-bit):** `StudyZone_Setup_Win10_11_x64.exe`
+            - **Windows 7 SP1 / 8 / 8.1 / 10 / 11:** `StudyZone_Setup_Win7_8_Legacy.exe`
+          files: artifacts/*.exe
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

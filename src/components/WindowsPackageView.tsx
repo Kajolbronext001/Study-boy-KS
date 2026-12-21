@@ -96,6 +96,12 @@ export function WindowsPackageView() {
             GitHub দিয়ে ফ্রি EXE ফাইল বানানোর Step-by-Step বাংলা গাইড
           </h2>
 
+          <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-[13.5px] leading-relaxed text-slate-800 dark:text-slate-100">
+            <strong className="text-emerald-700 dark:text-emerald-300">সরাসরি GitHub Sync চালু আছে:</strong>{' '}
+            এই প্রজেক্টের মূল ফোল্ডারেই এখন <span className="font-mono text-[12.5px]">windows-app/</span> এবং{' '}
+            <span className="font-mono text-[12.5px]">.github/workflows/build-windows.yml</span> যুক্ত করা আছে। তাই আলাদা করে ZIP আপলোড না করেই AI Studio থেকে সরাসরি <strong>GitHub Sync</strong> করলে GitHub-এর <strong>Actions</strong> ও <strong>Releases</strong> ট্যাবে ২টি <span className="font-mono text-[12.5px]">.exe</span> ইনস্টলার অটোমেটিক তৈরি হয়ে যাবে!
+          </div>
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-[13.5px] leading-relaxed">
             <div className="p-4 rounded-xl bg-white/55 dark:bg-white/5 border border-slate-900/8 dark:border-white/10">
               <p className="text-[12px] font-mono font-semibold accent-text">ধাপ ১ · সোর্স ডাউনলোড করুন</p>
