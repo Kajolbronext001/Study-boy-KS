@@ -1,7 +1,10 @@
 using System;
 using System.IO;
 using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Threading;
+using StudyZone.Services;
 
 namespace StudyZone
 {
@@ -10,12 +13,23 @@ namespace StudyZone
         protected override void OnStartup(StartupEventArgs e)
         {
             base.OnStartup(e);
+
+            // Unlock full GPU hardware rendering at monitor's native refresh rate (50Hz–144Hz+)
+            RenderOptions.ProcessRenderMode = RenderMode.Default;
+
             DispatcherUnhandledException += OnUnhandledException;
             AppDomain.CurrentDomain.UnhandledException += OnDomainException;
 
             MainWindow window = new MainWindow(e.Args);
             MainWindow = window;
             window.Show();
+        }
+
+        protected override void OnExit(ExitEventArgs e)
+        {
+            // Failsafe: always restore Windows power & sleep settings on exit
+            PowerHelper.AllowSleep();
+            base.OnExit(e);
         }
 
         private void OnUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
@@ -36,6 +50,7 @@ namespace StudyZone
             {
                 LogError(ex);
             }
+            PowerHelper.AllowSleep();
         }
 
         private static void LogError(Exception ex)

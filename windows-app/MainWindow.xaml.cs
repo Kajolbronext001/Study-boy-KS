@@ -10,6 +10,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using StudyZone.Services;
 
@@ -17,6 +18,17 @@ namespace StudyZone
 {
     public partial class MainWindow : Window
     {
+        private sealed class ContinuousSlot
+        {
+            public int PageNumber { get; set; }
+            public Border Surface { get; set; }
+            public Image ImageTarget { get; set; }
+            public StackPanel TextPanel { get; set; }
+            public bool IsRendered { get; set; }
+            public bool IsRendering { get; set; }
+            public string RenderedSignature { get; set; }
+        }
+
         private readonly string[] _startupArgs;
         private readonly PdfRenderService _pdfService = new PdfRenderService();
         private readonly List<BookRecord> _books = new List<BookRecord>();
@@ -24,6 +36,8 @@ namespace StudyZone
         private readonly List<BookmarkEntry> _bookmarks = new List<BookmarkEntry>();
         private readonly List<HistoryEntry> _history = new List<HistoryEntry>();
         private readonly List<int> _searchHitPages = new List<int>();
+        private readonly List<ContinuousSlot> _continuousSlots = new List<ContinuousSlot>();
+
         private int _searchHitIndex = -1;
         private AppSettings _settings = new AppSettings();
         private BookRecord _activeBook;
@@ -33,9 +47,22 @@ namespace StudyZone
         private bool _focusMode;
         private bool _autoScrolling;
         private int _scrollDirection = 1;
+        private int _pageRotation;
         private bool _isReady;
         private bool _suppressUiEvents;
+        private bool _isHoveringOverlay;
+        private bool _inReader;
         private CancellationTokenSource _renderCts;
+
+        // 800ms auto-hide timer for floating panels, zoom bar, and Show Controls
+        private readonly DispatcherTimer _mouseIdleTimer;
+        // Focus mode page number blink timer (150ms blink every 1000ms)
+        private readonly DispatcherTimer _focusBlinkCycleTimer;
+        private readonly DispatcherTimer _focusBlinkRestoreTimer;
+        // Debounce timer for continuous visible-page rendering
+        private readonly DispatcherTimer _continuousRenderTimer;
+        // Debounce timer for smooth vertical zoom slider dragging
+        private readonly DispatcherTimer _zoomDebounceTimer;
 
         private readonly Stopwatch _clock = Stopwatch.StartNew();
         private double _lastTickSec;
@@ -48,17 +75,46 @@ namespace StudyZone
         {
             _startupArgs = startupArgs ?? Array.Empty<string>();
             InitializeComponent();
+
+            _mouseIdleTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(800) };
+            _mouseIdleTimer.Tick += OnMouseIdleTimeout;
+
+            _focusBlinkCycleTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1000) };
+            _focusBlinkCycleTimer.Tick += OnFocusBlinkStart;
+
+            _focusBlinkRestoreTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+            _focusBlinkRestoreTimer.Tick += OnFocusBlinkEnd;
+
+            _continuousRenderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(55) };
+            _continuousRenderTimer.Tick += async (s, e) =>
+            {
+                _continuousRenderTimer.Stop();
+                await RenderVisibleContinuousPagesAsync();
+            };
+
+            _zoomDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(65) };
+            _zoomDebounceTimer.Tick += async (s, e) =>
+            {
+                _zoomDebounceTimer.Stop();
+                if (_inReader) await RenderCurrentViewAsync(scrollToActivePage: false);
+            };
+
             LoadPersistedState();
             ApplyAccentAndTheme(_settings.Theme, _settings.Accent);
             SyncSettingsToControls();
             RefreshLibrary();
+
+            // Runs natively at the monitor's true refresh rate (50Hz–144Hz+)
             CompositionTarget.Rendering += OnRenderFrame;
             _isReady = true;
         }
 
         private async void Window_Loaded(object sender, RoutedEventArgs e)
         {
-            DwmHelper.ApplyWindowChrome(this, _settings.Theme == "dark" || _settings.Theme == "neon");
+            DwmHelper.ApplyWindowChrome(
+                this,
+                _settings.Theme == "dark" || _settings.Theme == "neon",
+                useAcrylicBackdrop: _settings.Theme == "color" || _settings.Theme == "neon");
 
             if (_startupArgs.Length > 0)
             {
@@ -72,8 +128,14 @@ namespace StudyZone
 
         private void Window_Closing(object sender, System.ComponentModel.CancelEventArgs e)
         {
+            _mouseIdleTimer.Stop();
+            _focusBlinkCycleTimer.Stop();
+            _focusBlinkRestoreTimer.Stop();
+            _continuousRenderTimer.Stop();
+            _zoomDebounceTimer.Stop();
             _renderCts?.Cancel();
             _pdfService.Dispose();
+            PowerHelper.AllowSleep();
             PersistState();
         }
 
@@ -81,11 +143,13 @@ namespace StudyZone
         {
             PersistedAppState state = StorageService.Load();
             if (state.Settings != null) _settings = state.Settings;
-            if (state.WatchedFolders != null) _watchedFolders.AddRange(state.WatchedFolders.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase));
+            if (state.WatchedFolders != null)
+            {
+                _watchedFolders.AddRange(state.WatchedFolders.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase));
+            }
             if (state.Bookmarks != null) _bookmarks.AddRange(state.Bookmarks);
             if (state.History != null) _history.AddRange(state.History);
 
-            // Always include the single About Study Zone example book
             BookRecord about = BookParser.CreateAboutExample();
             SavedBookMeta savedAbout = state.Books?.FirstOrDefault(b => b.Id == about.Id);
             if (savedAbout != null)
@@ -166,19 +230,32 @@ namespace StudyZone
                 SldColorIntensity.Value = _settings.ColorIntensity;
                 TxtCustomBg.Text = _settings.CustomBgHex;
                 TxtCustomText.Text = _settings.CustomTextHex;
-                SldColumnWidth.Value = _settings.ColumnWidth;
-                SldFontSize.Value = _settings.TextFontSize;
+                SldColumnWidth.Value = Math.Max(520, Math.Min(1800, _settings.ColumnWidth));
+                SldFontSize.Value = Math.Max(12, Math.Min(34, _settings.TextFontSize));
                 ChkAutoSave.IsChecked = _settings.AutoSavePosition;
                 BtnScrollMode.Content = _settings.ScrollMode == "continuous" ? "Continuous" : "Page-Lock";
                 BtnLayoutToggle.Content = _settings.PageLayout == "double" ? "2-Page" : "1-Page";
-                BtnFitToggle.Content = _settings.FitMode == "fitPage" ? "Fit Page" : "Fit Width";
-                TxtZoomPercent.Text = ((int)Math.Round(_settings.Zoom * 100)) + "%";
+                BtnFitToggle.Content = _settings.FitMode switch
+                {
+                    "fitPage" => "Fit Page",
+                    "manual" => "Actual",
+                    _ => "Fit Width"
+                };
+                SldFocusZoom.Value = Math.Max(0.4, Math.Min(4.0, _settings.Zoom));
+                UpdateZoomLabels();
                 UpdateSliderLabels();
             }
             finally
             {
                 _suppressUiEvents = false;
             }
+        }
+
+        private void UpdateZoomLabels()
+        {
+            string pct = ((int)Math.Round(_settings.Zoom * 100)) + "%";
+            TxtZoomPercent.Text = pct;
+            TxtFocusZoomVal.Text = pct;
         }
 
         private void UpdateSliderLabels()
@@ -191,6 +268,8 @@ namespace StudyZone
             TxtFontSizeVal.Text = ((int)Math.Round(_settings.TextFontSize)).ToString();
         }
 
+        // ============ 50Hz–144Hz+ SMOOTH HARDWARE-PACED AUTO-SCROLL ============
+
         private void OnRenderFrame(object sender, EventArgs e)
         {
             double now = _clock.Elapsed.TotalSeconds;
@@ -198,22 +277,123 @@ namespace StudyZone
             _lastTickSec = now;
             if (dt <= 0 || dt > 0.08 || !_autoScrolling || ReaderPanel.Visibility != Visibility.Visible) return;
 
-            double speed = 22.0 + (_settings.ScrollSpeed * 22.0);
+            double speed = 24.0 + (_settings.ScrollSpeed * 28.0);
             double next = ReaderScrollViewer.VerticalOffset + (speed * _scrollDirection * dt);
+
             if (next < 0)
             {
                 next = 0;
                 _autoScrolling = false;
-                BtnAutoScroll.Content = "▶ Play";
+                BtnAutoScroll.Content = "▶ Scroll";
             }
             else if (next > ReaderScrollViewer.ScrollableHeight)
             {
                 next = ReaderScrollViewer.ScrollableHeight;
                 _autoScrolling = false;
-                BtnAutoScroll.Content = "▶ Play";
+                BtnAutoScroll.Content = "▶ Scroll";
             }
             ReaderScrollViewer.ScrollToVerticalOffset(next);
         }
+
+        // ============ FOCUS MODE BLINK & 800ms MOUSE-IDLE AUTO-HIDE ============
+
+        private void Window_PreviewMouseMove(object sender, MouseEventArgs e)
+        {
+            if (!_inReader || ReaderPanel.Visibility != Visibility.Visible) return;
+            ShowAutoHideOverlays();
+            RestartIdleTimer();
+        }
+
+        private void OverlayControl_MouseEnter(object sender, MouseEventArgs e)
+        {
+            _isHoveringOverlay = true;
+            _mouseIdleTimer.Stop();
+        }
+
+        private void OverlayControl_MouseLeave(object sender, MouseEventArgs e)
+        {
+            _isHoveringOverlay = false;
+            RestartIdleTimer();
+        }
+
+        private void ShowAutoHideOverlays()
+        {
+            FloatingScrollBar.Visibility = Visibility.Visible;
+            if (_focusMode)
+            {
+                BtnRestoreToolbar.Visibility = Visibility.Visible;
+                FocusZoomPanel.Visibility = Visibility.Visible;
+            }
+            else if (!_toolbarVisible)
+            {
+                BtnRestoreToolbar.Visibility = Visibility.Visible;
+                FocusZoomPanel.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                BtnRestoreToolbar.Visibility = Visibility.Collapsed;
+                FocusZoomPanel.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        private void RestartIdleTimer()
+        {
+            if (_isHoveringOverlay) return;
+            _mouseIdleTimer.Stop();
+            _mouseIdleTimer.Start();
+        }
+
+        private void OnMouseIdleTimeout(object sender, EventArgs e)
+        {
+            _mouseIdleTimer.Stop();
+            if (_isHoveringOverlay) return;
+            if (!_inReader) return;
+
+            FloatingScrollBar.Visibility = Visibility.Collapsed;
+            if (_focusMode)
+            {
+                FocusZoomPanel.Visibility = Visibility.Collapsed;
+                BtnRestoreToolbar.Visibility = Visibility.Collapsed;
+            }
+            else if (!_toolbarVisible)
+            {
+                BtnRestoreToolbar.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        private void UpdateFocusBlinkState()
+        {
+            if (_focusMode && _inReader)
+            {
+                FocusPageBadge.Visibility = Visibility.Visible;
+                FocusPageBadge.Opacity = 1.0;
+                TxtFocusPageNumber.Text = _activeBook != null ? _activeBook.CurrentPage.ToString() : "1";
+                _focusBlinkCycleTimer.Start();
+            }
+            else
+            {
+                _focusBlinkCycleTimer.Stop();
+                _focusBlinkRestoreTimer.Stop();
+                FocusPageBadge.Visibility = Visibility.Collapsed;
+                FocusPageBadge.Opacity = 1.0;
+            }
+        }
+
+        private void OnFocusBlinkStart(object sender, EventArgs e)
+        {
+            if (!_focusMode || !_inReader) return;
+            FocusPageBadge.Opacity = 0.08;
+            _focusBlinkRestoreTimer.Stop();
+            _focusBlinkRestoreTimer.Start();
+        }
+
+        private void OnFocusBlinkEnd(object sender, EventArgs e)
+        {
+            _focusBlinkRestoreTimer.Stop();
+            FocusPageBadge.Opacity = 1.0;
+        }
+
+        // ============ WATER GLASS THEME & ACCENT ENGINE ============
 
         private ColorEffectSettings BuildColorSettings()
         {
@@ -266,74 +446,85 @@ namespace StudyZone
                 "emerald" => Color.FromRgb(16, 185, 129),
                 "amber" => Color.FromRgb(245, 158, 11),
                 "rose" => Color.FromRgb(244, 63, 94),
-                _ => Color.FromRgb(0, 103, 192)
+                _ => Color.FromRgb(14, 165, 233)
             };
 
-            Color accentText = accent == "amber" || (mode == "neon" && accent == "cyan")
-                ? Color.FromRgb(12, 18, 28)
+            Color accentText = accent == "amber" || ((mode == "dark" || mode == "neon") && accent == "cyan")
+                ? Color.FromRgb(8, 16, 26)
                 : Colors.White;
 
             if (mode == "day")
             {
-                SetBrush("BgBrush", Color.FromRgb(231, 239, 250));
-                SetBrush("BgBrushAlt", Color.FromRgb(243, 247, 253));
-                SetBrush("PanelBrush", Color.FromArgb(238, 246, 249, 254));
-                SetBrush("CardBrush", Color.FromRgb(255, 255, 255));
-                SetBrush("BorderBrushSoft", Color.FromArgb(30, 15, 23, 42));
-                SetBrush("TextPrimary", Color.FromRgb(16, 24, 40));
-                SetBrush("TextMuted", Color.FromRgb(86, 101, 122));
-                SetBrush("StageBrush", Color.FromRgb(216, 225, 238));
+                Application.Current.Resources["BgBrush"] = new LinearGradientBrush(Color.FromRgb(219, 234, 254), Color.FromRgb(237, 244, 255), 35);
+                SetBrush("BgBrushAlt", Color.FromArgb(220, 243, 248, 255));
+                SetBrush("PanelBrush", Color.FromArgb(210, 244, 249, 255));
+                SetBrush("GlassBrush", Color.FromArgb(224, 242, 248, 255));
+                SetBrush("GlassBorderBrush", Color.FromArgb(145, accentColor.R, accentColor.G, accentColor.B));
+                SetBrush("CardBrush", Color.FromArgb(222, 255, 255, 255));
+                SetBrush("BorderBrushSoft", Color.FromArgb(52, 14, 116, 144));
+                SetBrush("TextPrimary", Color.FromRgb(12, 22, 38));
+                SetBrush("TextMuted", Color.FromRgb(71, 85, 105));
+                Application.Current.Resources["StageBrush"] = new LinearGradientBrush(Color.FromRgb(203, 219, 242), Color.FromRgb(220, 232, 248), 55);
                 SetBrush("AccentBrush", accentColor);
-                SetBrush("AccentSoftBrush", Color.FromArgb(30, accentColor.R, accentColor.G, accentColor.B));
+                SetBrush("AccentSoftBrush", Color.FromArgb(36, accentColor.R, accentColor.G, accentColor.B));
                 SetBrush("AccentTextBrush", accentText);
             }
             else if (mode == "color")
             {
-                Application.Current.Resources["BgBrush"] = new LinearGradientBrush(Color.FromRgb(219, 234, 254), Color.FromRgb(237, 219, 255), 35);
-                SetBrush("BgBrushAlt", Color.FromArgb(190, 255, 255, 255));
-                SetBrush("PanelBrush", Color.FromArgb(215, 248, 250, 255));
-                SetBrush("CardBrush", Color.FromArgb(228, 255, 255, 255));
-                SetBrush("BorderBrushSoft", Color.FromArgb(95, 255, 255, 255));
+                Application.Current.Resources["BgBrush"] = new LinearGradientBrush(Color.FromRgb(186, 230, 253), Color.FromRgb(233, 213, 255), 40);
+                SetBrush("BgBrushAlt", Color.FromArgb(188, 255, 255, 255));
+                SetBrush("PanelBrush", Color.FromArgb(196, 245, 249, 255));
+                SetBrush("GlassBrush", Color.FromArgb(216, 240, 247, 255));
+                Color ca = accent == "sapphire" ? Color.FromRgb(124, 58, 237) : accentColor;
+                SetBrush("GlassBorderBrush", Color.FromArgb(160, ca.R, ca.G, ca.B));
+                SetBrush("CardBrush", Color.FromArgb(212, 255, 255, 255));
+                SetBrush("BorderBrushSoft", Color.FromArgb(110, 255, 255, 255));
                 SetBrush("TextPrimary", Color.FromRgb(15, 23, 42));
-                SetBrush("TextMuted", Color.FromRgb(71, 85, 105));
-                Application.Current.Resources["StageBrush"] = new LinearGradientBrush(Color.FromRgb(206, 222, 248), Color.FromRgb(225, 206, 248), 45);
-                Color colorAccent = accent == "sapphire" ? Color.FromRgb(124, 58, 237) : accentColor;
-                SetBrush("AccentBrush", colorAccent);
-                SetBrush("AccentSoftBrush", Color.FromArgb(36, colorAccent.R, colorAccent.G, colorAccent.B));
+                SetBrush("TextMuted", Color.FromRgb(64, 78, 102));
+                Application.Current.Resources["StageBrush"] = new LinearGradientBrush(Color.FromRgb(184, 214, 248), Color.FromRgb(218, 198, 248), 50);
+                SetBrush("AccentBrush", ca);
+                SetBrush("AccentSoftBrush", Color.FromArgb(44, ca.R, ca.G, ca.B));
                 SetBrush("AccentTextBrush", Colors.White);
             }
             else if (mode == "neon")
             {
-                Application.Current.Resources["BgBrush"] = new LinearGradientBrush(Color.FromRgb(6, 9, 18), Color.FromRgb(19, 10, 38), 45);
-                SetBrush("BgBrushAlt", Color.FromRgb(13, 18, 34));
-                SetBrush("PanelBrush", Color.FromArgb(240, 11, 16, 30));
-                SetBrush("CardBrush", Color.FromRgb(16, 22, 40));
-                Color neonAccent = accent == "sapphire" ? Color.FromRgb(34, 211, 238) : accentColor;
-                SetBrush("BorderBrushSoft", Color.FromArgb(105, neonAccent.R, neonAccent.G, neonAccent.B));
+                Application.Current.Resources["BgBrush"] = new LinearGradientBrush(Color.FromRgb(5, 10, 22), Color.FromRgb(24, 9, 44), 45);
+                SetBrush("BgBrushAlt", Color.FromArgb(228, 11, 18, 36));
+                SetBrush("PanelBrush", Color.FromArgb(218, 10, 17, 34));
+                SetBrush("GlassBrush", Color.FromArgb(226, 9, 16, 32));
+                Color na = accent == "sapphire" ? Color.FromRgb(34, 211, 238) : accentColor;
+                SetBrush("GlassBorderBrush", Color.FromArgb(175, na.R, na.G, na.B));
+                SetBrush("CardBrush", Color.FromArgb(214, 15, 24, 46));
+                SetBrush("BorderBrushSoft", Color.FromArgb(125, na.R, na.G, na.B));
                 SetBrush("TextPrimary", Color.FromRgb(236, 254, 255));
-                SetBrush("TextMuted", Color.FromRgb(148, 194, 214));
-                SetBrush("StageBrush", Color.FromRgb(5, 7, 14));
-                SetBrush("AccentBrush", neonAccent);
-                SetBrush("AccentSoftBrush", Color.FromArgb(42, neonAccent.R, neonAccent.G, neonAccent.B));
-                SetBrush("AccentTextBrush", Color.FromRgb(6, 16, 26));
+                SetBrush("TextMuted", Color.FromRgb(148, 200, 220));
+                Application.Current.Resources["StageBrush"] = new LinearGradientBrush(Color.FromRgb(4, 7, 16), Color.FromRgb(14, 7, 26), 55);
+                SetBrush("AccentBrush", na);
+                SetBrush("AccentSoftBrush", Color.FromArgb(52, na.R, na.G, na.B));
+                SetBrush("AccentTextBrush", Color.FromRgb(4, 16, 26));
             }
-            else // dark
+            else // dark water glass
             {
-                SetBrush("BgBrush", Color.FromRgb(13, 17, 25));
-                SetBrush("BgBrushAlt", Color.FromRgb(20, 26, 37));
-                SetBrush("PanelBrush", Color.FromRgb(19, 25, 36));
-                SetBrush("CardBrush", Color.FromRgb(25, 32, 46));
-                SetBrush("BorderBrushSoft", Color.FromArgb(42, 255, 255, 255));
-                SetBrush("TextPrimary", Color.FromRgb(241, 245, 249));
-                SetBrush("TextMuted", Color.FromRgb(148, 163, 184));
-                SetBrush("StageBrush", Color.FromRgb(9, 12, 18));
-                Color darkAccent = accent == "sapphire" ? Color.FromRgb(76, 194, 255) : accentColor;
-                SetBrush("AccentBrush", darkAccent);
-                SetBrush("AccentSoftBrush", Color.FromArgb(38, darkAccent.R, darkAccent.G, darkAccent.B));
-                SetBrush("AccentTextBrush", Color.FromRgb(8, 18, 28));
+                Application.Current.Resources["BgBrush"] = new LinearGradientBrush(Color.FromRgb(10, 15, 26), Color.FromRgb(17, 27, 46), 45);
+                SetBrush("BgBrushAlt", Color.FromArgb(226, 18, 26, 40));
+                SetBrush("PanelBrush", Color.FromArgb(216, 16, 23, 36));
+                SetBrush("GlassBrush", Color.FromArgb(228, 14, 22, 36));
+                Color da = accent == "sapphire" ? Color.FromRgb(56, 189, 248) : accentColor;
+                SetBrush("GlassBorderBrush", Color.FromArgb(128, da.R, da.G, da.B));
+                SetBrush("CardBrush", Color.FromArgb(218, 22, 32, 48));
+                SetBrush("BorderBrushSoft", Color.FromArgb(52, 255, 255, 255));
+                SetBrush("TextPrimary", Color.FromRgb(242, 247, 255));
+                SetBrush("TextMuted", Color.FromRgb(152, 170, 196));
+                SetBrush("StageBrush", Color.FromRgb(7, 11, 18));
+                SetBrush("AccentBrush", da);
+                SetBrush("AccentSoftBrush", Color.FromArgb(44, da.R, da.G, da.B));
+                SetBrush("AccentTextBrush", Color.FromRgb(5, 16, 28));
             }
 
-            if (IsLoaded) DwmHelper.ApplyWindowChrome(this, mode == "dark" || mode == "neon");
+            if (IsLoaded)
+            {
+                DwmHelper.ApplyWindowChrome(this, mode == "dark" || mode == "neon", mode == "color" || mode == "neon");
+            }
         }
 
         private static void SetBrush(string key, Color color)
@@ -343,16 +534,39 @@ namespace StudyZone
 
         private void ShowPanel(string panel)
         {
+            bool goingReader = panel == "reader";
+            _inReader = goingReader;
+
             LibraryPanel.Visibility = panel == "library" ? Visibility.Visible : Visibility.Collapsed;
             UtilityListPanel.Visibility = panel == "utility" ? Visibility.Visible : Visibility.Collapsed;
-            ReaderPanel.Visibility = panel == "reader" ? Visibility.Visible : Visibility.Collapsed;
+            ReaderPanel.Visibility = goingReader ? Visibility.Visible : Visibility.Collapsed;
             SettingsPanel.Visibility = panel == "settings" ? Visibility.Visible : Visibility.Collapsed;
             AboutPanel.Visibility = panel == "about" ? Visibility.Visible : Visibility.Collapsed;
 
-            bool hideSide = panel == "reader" && _focusMode;
-            SidebarCol.Width = hideSide ? new GridLength(0) : new GridLength(244);
-            SidebarPanel.Visibility = hideSide ? Visibility.Collapsed : Visibility.Visible;
+            // Requirement 6: Left sidebar ALWAYS hides completely when a PDF/book is opened!
+            if (goingReader)
+            {
+                SidebarCol.Width = new GridLength(0);
+                SidebarPanel.Visibility = Visibility.Collapsed;
+                PowerHelper.PreventSleep(); // Requirement 12: prevent sleep & lock while reading
+            }
+            else
+            {
+                SidebarCol.Width = new GridLength(248);
+                SidebarPanel.Visibility = Visibility.Visible;
+                _autoScrolling = false;
+                BtnAutoScroll.Content = "▶ Scroll";
+                _mouseIdleTimer.Stop();
+                FloatingScrollBar.Visibility = Visibility.Collapsed;
+                FocusZoomPanel.Visibility = Visibility.Collapsed;
+                BtnRestoreToolbar.Visibility = Visibility.Collapsed;
+                PowerHelper.AllowSleep(); // Requirement 12: restore Windows power & timeout immediately
+            }
+
+            UpdateFocusBlinkState();
         }
+
+        // ============ LIBRARY ============
 
         private void RefreshLibrary()
         {
@@ -363,8 +577,10 @@ namespace StudyZone
             IEnumerable<BookRecord> items = _books;
             if (_libraryMode == "favorites") items = items.Where(b => b.IsFavorite);
             if (_libraryMode == "recent") items = items.Where(b => b.LastOpenedAtUtc.HasValue);
-            if (formatFilter != "All Formats") items = items.Where(b => string.Equals(b.Format, formatFilter, StringComparison.OrdinalIgnoreCase));
-
+            if (formatFilter != "All Formats")
+            {
+                items = items.Where(b => string.Equals(b.Format, formatFilter, StringComparison.OrdinalIgnoreCase));
+            }
             if (!string.IsNullOrEmpty(query))
             {
                 items = items.Where(b =>
@@ -416,11 +632,45 @@ namespace StudyZone
             }
         }
 
+        private void RefreshTocDrawer()
+        {
+            if (_activeBook == null) return;
+
+            List<PdfOutlineItem> outlines = !_activeBook.IsSample && _activeBook.Format == "PDF" && _pdfService.IsLoaded
+                ? _pdfService.Outlines
+                : new List<PdfOutlineItem>();
+
+            PdfOutlineList.ItemsSource = null;
+            PdfOutlineList.ItemsSource = outlines;
+            TxtNoOutlineHint.Visibility = outlines.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+            List<BookmarkEntry> bookMarks = _bookmarks
+                .Where(b => b.BookId == _activeBook.Id)
+                .OrderBy(b => b.Page)
+                .ToList();
+            ReaderBookmarksList.ItemsSource = null;
+            ReaderBookmarksList.ItemsSource = bookMarks;
+
+            _suppressUiEvents = true;
+            try
+            {
+                SldPageScrub.Minimum = 1;
+                SldPageScrub.Maximum = Math.Max(1, _activeBook.PageCount);
+                SldPageScrub.Value = Math.Max(1, Math.Min(Math.Max(1, _activeBook.PageCount), _activeBook.CurrentPage));
+                TxtScrubLabel.Text = _activeBook.CurrentPage + " / " + _activeBook.PageCount;
+            }
+            finally
+            {
+                _suppressUiEvents = false;
+            }
+        }
+
         private async Task OpenBookAsync(BookRecord book, int? overridePage = null)
         {
             if (book == null) return;
 
             _activeBook = book;
+            _pageRotation = 0;
             if (overridePage.HasValue)
             {
                 book.CurrentPage = Math.Max(1, overridePage.Value);
@@ -432,6 +682,7 @@ namespace StudyZone
             TxtReaderStatus.Visibility = Visibility.Visible;
             TxtReaderStatus.Text = "Loading " + book.Format + "...";
             SpreadPanel.Visibility = Visibility.Collapsed;
+            ContinuousPagesHost.Visibility = Visibility.Collapsed;
 
             if (!book.IsSample && !string.IsNullOrEmpty(book.FilePath))
             {
@@ -478,33 +729,125 @@ namespace StudyZone
             });
 
             RefreshLibrary();
+            RefreshTocDrawer();
             PersistState();
-            await RenderCurrentSpreadAsync();
+            await RenderCurrentViewAsync(scrollToActivePage: true);
         }
 
-        private async Task RenderCurrentSpreadAsync()
+        // ============ FULL-SCREEN DPI-AWARE PAGE WIDTH CALCULATION ============
+
+        private double CalculateDisplayWidth(bool twoPage)
+        {
+            double viewportW = ReaderScrollViewer.ActualWidth > 120
+                ? ReaderScrollViewer.ActualWidth - 56
+                : Math.Max(600, ActualWidth - 80);
+
+            double viewportH = ReaderScrollViewer.ActualHeight > 120
+                ? ReaderScrollViewer.ActualHeight - 48
+                : Math.Max(460, ActualHeight - 140);
+
+            double slotW = twoPage ? Math.Max(300, (viewportW - 22) / 2.0) : viewportW;
+
+            if (_settings.FitMode == "fitPage")
+            {
+                double aspect = (_activeBook != null && _activeBook.Format == "PDF" && !_activeBook.IsSample && _pdfService.IsLoaded)
+                    ? _pdfService.GetPageAspectRatio(_activeBook.CurrentPage, _pageRotation)
+                    : 1.38;
+                double fitW = viewportH / Math.Max(0.45, aspect);
+                return Math.Max(320, Math.Min(3600, fitW * _settings.Zoom));
+            }
+
+            if (_settings.FitMode == "fitWidth")
+            {
+                return Math.Max(340, Math.Min(3800, slotW * _settings.Zoom));
+            }
+
+            // Actual / manual full-display zoom (40% to 400%)
+            double baseW = Math.Max(640, Math.Min(slotW, _settings.ColumnWidth));
+            return Math.Max(320, Math.Min(3800, baseW * _settings.Zoom));
+        }
+
+        private uint CalculateSharpPixelWidth(double displayWidth)
+        {
+            DpiScale dpi = VisualTreeHelper.GetDpi(this);
+            double scaleX = Math.Max(1.0, dpi.DpiScaleX);
+            // 1.6x supersampling on top of real physical monitor DPI keeps text razor sharp!
+            double sharp = displayWidth * scaleX * 1.6;
+            return (uint)Math.Max(640, Math.Min(4096, Math.Round(sharp)));
+        }
+
+        private void UpdatePageIndicators()
+        {
+            if (_activeBook == null) return;
+            _activeBook.CurrentPage = Math.Max(1, Math.Min(Math.Max(1, _activeBook.PageCount), _activeBook.CurrentPage));
+            BtnPageIndicator.Content = _activeBook.CurrentPage + " / " + _activeBook.PageCount;
+            TxtFocusPageNumber.Text = _activeBook.CurrentPage.ToString();
+            TxtReaderTitle.Text = _activeBook.Title;
+            ReadingProgressBar.Value = _activeBook.PageCount > 1
+                ? ((_activeBook.CurrentPage - 1.0) / (_activeBook.PageCount - 1.0)) * 100.0
+                : 100.0;
+            UpdateZoomLabels();
+
+            _suppressUiEvents = true;
+            try
+            {
+                SldPageScrub.Maximum = Math.Max(1, _activeBook.PageCount);
+                SldPageScrub.Value = _activeBook.CurrentPage;
+                TxtScrubLabel.Text = _activeBook.CurrentPage + " / " + _activeBook.PageCount;
+            }
+            finally
+            {
+                _suppressUiEvents = false;
+            }
+        }
+
+        private async Task RenderCurrentViewAsync(bool scrollToActivePage = false)
         {
             if (_activeBook == null) return;
 
+            TxtReaderStatus.Visibility = Visibility.Collapsed;
+            UpdatePageIndicators();
+
+            if (_settings.ScrollMode == "continuous")
+            {
+                SpreadPanel.Visibility = Visibility.Collapsed;
+                ContinuousPagesHost.Visibility = Visibility.Visible;
+                BuildContinuousHost();
+                if (scrollToActivePage)
+                {
+                    ScrollToContinuousPage(_activeBook.CurrentPage);
+                }
+                await RenderVisibleContinuousPagesAsync();
+            }
+            else
+            {
+                ContinuousPagesHost.Visibility = Visibility.Collapsed;
+                SpreadPanel.Visibility = Visibility.Visible;
+                await RenderLockedSpreadAsync();
+                if (scrollToActivePage)
+                {
+                    ReaderScrollViewer.ScrollToTop();
+                }
+            }
+
+            if (_settings.AutoSavePosition) PersistState();
+        }
+
+        // ============ STRICT PAGE-LOCK SPREAD RENDERER ============
+
+        private async Task RenderLockedSpreadAsync()
+        {
             _renderCts?.Cancel();
             _renderCts = new CancellationTokenSource();
             CancellationToken token = _renderCts.Token;
 
-            _activeBook.CurrentPage = Math.Max(1, Math.Min(Math.Max(1, _activeBook.PageCount), _activeBook.CurrentPage));
-            BtnPageIndicator.Content = _activeBook.CurrentPage + " / " + _activeBook.PageCount;
-            TxtReaderTitle.Text = _activeBook.Title;
-            TxtZoomPercent.Text = ((int)Math.Round(_settings.Zoom * 100)) + "%";
-            TxtReaderStatus.Visibility = Visibility.Collapsed;
-            SpreadPanel.Visibility = Visibility.Visible;
-
             bool twoPage = _settings.PageLayout == "double" && _activeBook.CurrentPage < _activeBook.PageCount;
+            double widthPx = CalculateDisplayWidth(twoPage);
+            uint sharpPx = CalculateSharpPixelWidth(widthPx);
             ColorEffectSettings colorSettings = BuildColorSettings();
 
-            double slotWidth = twoPage ? Math.Max(340, _settings.ColumnWidth * 0.72) : _settings.ColumnWidth;
-            double renderWidth = Math.Max(380, Math.Min(1600, slotWidth * _settings.Zoom));
-
             await RenderSlotAsync(
-                _activeBook, _activeBook.CurrentPage, renderWidth, colorSettings,
+                _activeBook, _activeBook.CurrentPage, widthPx, sharpPx, colorSettings,
                 PrimaryPageSurface, PrimaryPageImage, PrimaryTextPanel,
                 TxtPageHeader, TxtPageTitle, TxtPageBody, token);
 
@@ -512,7 +855,7 @@ namespace StudyZone
             {
                 SecondaryPageSurface.Visibility = Visibility.Visible;
                 await RenderSlotAsync(
-                    _activeBook, _activeBook.CurrentPage + 1, renderWidth, colorSettings,
+                    _activeBook, _activeBook.CurrentPage + 1, widthPx, sharpPx, colorSettings,
                     SecondaryPageSurface, SecondaryPageImage, SecondaryTextPanel,
                     TxtPageHeader2, TxtPageTitle2, TxtPageBody2, token);
             }
@@ -520,15 +863,206 @@ namespace StudyZone
             {
                 SecondaryPageSurface.Visibility = Visibility.Collapsed;
             }
+        }
 
-            ReaderScrollViewer.ScrollToTop();
-            if (_settings.AutoSavePosition) PersistState();
+        // ============ TRUE SEAMLESS FULL-DOCUMENT CONTINUOUS MODE ============
+
+        private void BuildContinuousHost()
+        {
+            _continuousSlots.Clear();
+            ContinuousPagesHost.Children.Clear();
+
+            double widthPx = CalculateDisplayWidth(twoPage: false);
+            bool isNativePdf = !_activeBook.IsSample && _activeBook.Format == "PDF" && _pdfService.IsLoaded;
+            ColorEffectSettings colorSettings = BuildColorSettings();
+
+            for (int p = 1; p <= _activeBook.PageCount; p++)
+            {
+                double estHeight = isNativePdf
+                    ? Math.Round(widthPx * _pdfService.GetPageAspectRatio(p, _pageRotation))
+                    : Math.Max(420, Math.Round(widthPx * 1.25));
+
+                Border surface = new Border
+                {
+                    Width = widthPx,
+                    MinHeight = isNativePdf ? estHeight : 320,
+                    Height = isNativePdf ? estHeight : double.NaN,
+                    Margin = new Thickness(0, 0, 0, 18),
+                    CornerRadius = new CornerRadius(6),
+                    Background = isNativePdf ? Brushes.White : Brushes.White,
+                    UseLayoutRounding = true,
+                    SnapsToDevicePixels = true
+                };
+
+                Grid grid = new Grid();
+                Image img = new Image
+                {
+                    Stretch = Stretch.Uniform,
+                    Visibility = Visibility.Collapsed
+                };
+                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+
+                StackPanel textPanel = new StackPanel
+                {
+                    Margin = new Thickness(44, 36, 44, 36),
+                    Visibility = Visibility.Collapsed
+                };
+
+                if (!isNativePdf && _activeBook.Pages != null && p - 1 < _activeBook.Pages.Count && string.IsNullOrEmpty(_activeBook.Pages[p - 1].ImageEntryName))
+                {
+                    BookPage bp = _activeBook.Pages[p - 1];
+                    TextBlock h = new TextBlock { Text = bp.Header ?? (_activeBook.Title + " · Page " + p), FontSize = 11.5, Margin = new Thickness(0, 0, 0, 12) };
+                    TextBlock t = new TextBlock { Text = bp.Title ?? string.Empty, FontSize = 24, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 16), TextWrapping = TextWrapping.Wrap, Visibility = string.IsNullOrWhiteSpace(bp.Title) ? Visibility.Collapsed : Visibility.Visible };
+                    double fSize = Math.Max(12, Math.Min(38, _settings.TextFontSize * _settings.Zoom));
+                    TextBlock b = new TextBlock { Text = bp.Body ?? string.Empty, FontSize = fSize, LineHeight = fSize * 1.7, TextWrapping = TextWrapping.Wrap, FontFamily = new FontFamily("Georgia") };
+                    ApplyTextSurfaceColors(surface, h, t, b, colorSettings);
+                    textPanel.Children.Add(h);
+                    textPanel.Children.Add(t);
+                    textPanel.Children.Add(b);
+                    textPanel.Visibility = Visibility.Visible;
+                }
+
+                grid.Children.Add(img);
+                grid.Children.Add(textPanel);
+                surface.Child = grid;
+                ContinuousPagesHost.Children.Add(surface);
+
+                _continuousSlots.Add(new ContinuousSlot
+                {
+                    PageNumber = p,
+                    Surface = surface,
+                    ImageTarget = img,
+                    TextPanel = textPanel
+                });
+            }
+
+            ContinuousPagesHost.UpdateLayout();
+        }
+
+        private void ScrollToContinuousPage(int pageNumber)
+        {
+            if (_continuousSlots.Count == 0) return;
+            int idx = Math.Max(0, Math.Min(_continuousSlots.Count - 1, pageNumber - 1));
+            ContinuousPagesHost.UpdateLayout();
+            double offset = 0;
+            for (int i = 0; i < idx; i++)
+            {
+                double h = double.IsNaN(_continuousSlots[i].Surface.Height)
+                    ? Math.Max(360, _continuousSlots[i].Surface.ActualHeight)
+                    : _continuousSlots[i].Surface.Height;
+                offset += h + 18;
+            }
+            ReaderScrollViewer.ScrollToVerticalOffset(offset);
+        }
+
+        private void ReaderScrollViewer_ScrollChanged(object sender, ScrollChangedEventArgs e)
+        {
+            if (!_inReader || _activeBook == null || _settings.ScrollMode != "continuous" || _continuousSlots.Count == 0) return;
+
+            // Update visible current page number smoothly from scroll position
+            double midY = ReaderScrollViewer.VerticalOffset + (ReaderScrollViewer.ViewportHeight * 0.35);
+            double acc = 0;
+            int detectedPage = 1;
+            for (int i = 0; i < _continuousSlots.Count; i++)
+            {
+                double h = double.IsNaN(_continuousSlots[i].Surface.Height)
+                    ? Math.Max(360, _continuousSlots[i].Surface.ActualHeight)
+                    : _continuousSlots[i].Surface.Height;
+                if (midY <= acc + h + 18)
+                {
+                    detectedPage = i + 1;
+                    break;
+                }
+                acc += h + 18;
+                detectedPage = i + 1;
+            }
+
+            if (_activeBook.CurrentPage != detectedPage)
+            {
+                _activeBook.CurrentPage = detectedPage;
+                UpdatePageIndicators();
+            }
+
+            _continuousRenderTimer.Stop();
+            _continuousRenderTimer.Start();
+        }
+
+        private async Task RenderVisibleContinuousPagesAsync()
+        {
+            if (_activeBook == null || _settings.ScrollMode != "continuous" || _continuousSlots.Count == 0) return;
+
+            bool isNativePdf = !_activeBook.IsSample && _activeBook.Format == "PDF" && _pdfService.IsLoaded;
+            bool isCbz = _activeBook.Format == "CBZ";
+            if (!isNativePdf && !isCbz) return;
+
+            double widthPx = CalculateDisplayWidth(twoPage: false);
+            uint sharpPx = CalculateSharpPixelWidth(widthPx);
+            ColorEffectSettings colorSettings = BuildColorSettings();
+            string signature = sharpPx + "|" + _settings.ReadingModeIndex + "|" + _settings.Brightness + "|" + _settings.Contrast + "|" + _settings.InversionIntensity + "|" + _settings.ColorIntensity + "|" + _pageRotation + "|" + _settings.CustomBgHex + "|" + _settings.CustomTextHex;
+
+            double viewTop = ReaderScrollViewer.VerticalOffset - 900;
+            double viewBottom = ReaderScrollViewer.VerticalOffset + ReaderScrollViewer.ViewportHeight + 1100;
+            double acc = 0;
+
+            List<ContinuousSlot> toRender = new List<ContinuousSlot>();
+            foreach (ContinuousSlot slot in _continuousSlots)
+            {
+                double h = double.IsNaN(slot.Surface.Height)
+                    ? Math.Max(360, slot.Surface.ActualHeight)
+                    : slot.Surface.Height;
+                bool inRange = (acc + h >= viewTop) && (acc <= viewBottom);
+                acc += h + 18;
+
+                if (inRange)
+                {
+                    if ((!slot.IsRendered || slot.RenderedSignature != signature) && !slot.IsRendering)
+                    {
+                        toRender.Add(slot);
+                    }
+                }
+                else if (slot.IsRendered)
+                {
+                    // Release far-off decoded bitmaps to stay ultra-lightweight
+                    slot.ImageTarget.Source = null;
+                    slot.IsRendered = false;
+                }
+            }
+
+            foreach (ContinuousSlot slot in toRender)
+            {
+                slot.IsRendering = true;
+                try
+                {
+                    BitmapSource bmp = isNativePdf
+                        ? await _pdfService.RenderPageAsync(slot.PageNumber, sharpPx, colorSettings, _pageRotation)
+                        : await Task.Run(() => BookParser.LoadCbzPageBitmap(_activeBook.FilePath, _activeBook.Pages[slot.PageNumber - 1].ImageEntryName, colorSettings));
+
+                    if (bmp != null && _settings.ScrollMode == "continuous")
+                    {
+                        slot.ImageTarget.Source = bmp;
+                        slot.ImageTarget.Visibility = Visibility.Visible;
+                        slot.TextPanel.Visibility = Visibility.Collapsed;
+                        slot.Surface.Background = Brushes.Transparent;
+                        slot.IsRendered = true;
+                        slot.RenderedSignature = signature;
+                    }
+                }
+                catch
+                {
+                    // Keep slot safely intact if skipped
+                }
+                finally
+                {
+                    slot.IsRendering = false;
+                }
+            }
         }
 
         private async Task RenderSlotAsync(
             BookRecord book,
             int pageNum,
             double widthPx,
+            uint sharpPx,
             ColorEffectSettings colorSettings,
             Border surface,
             Image imageTarget,
@@ -552,7 +1086,7 @@ namespace StudyZone
                 try
                 {
                     BitmapSource bmp = isNativePdf
-                        ? await _pdfService.RenderPageAsync(pageNum, (uint)Math.Round(widthPx * 1.45), colorSettings, token)
+                        ? await _pdfService.RenderPageAsync(pageNum, sharpPx, colorSettings, _pageRotation, token)
                         : await Task.Run(() => BookParser.LoadCbzPageBitmap(book.FilePath, book.Pages[pageNum - 1].ImageEntryName, colorSettings), token);
 
                     if (!token.IsCancellationRequested)
@@ -586,7 +1120,7 @@ namespace StudyZone
             titleTarget.Text = page?.Title ?? string.Empty;
             titleTarget.Visibility = string.IsNullOrWhiteSpace(titleTarget.Text) ? Visibility.Collapsed : Visibility.Visible;
             bodyTarget.Text = page?.Body ?? string.Empty;
-            bodyTarget.FontSize = Math.Max(12, Math.Min(34, _settings.TextFontSize * _settings.Zoom));
+            bodyTarget.FontSize = Math.Max(12, Math.Min(38, _settings.TextFontSize * _settings.Zoom));
             bodyTarget.LineHeight = bodyTarget.FontSize * 1.7;
         }
 
@@ -640,6 +1174,8 @@ namespace StudyZone
             }
         }
 
+        // ============ IMPORT & UTILITY ============
+
         private async Task ImportPathsAsync(IEnumerable<string> rawPaths, bool openFirst)
         {
             List<string> filePaths = new List<string>();
@@ -648,14 +1184,17 @@ namespace StudyZone
                 if (Directory.Exists(raw))
                 {
                     if (!_watchedFolders.Contains(raw, StringComparer.OrdinalIgnoreCase))
+                    {
                         _watchedFolders.Add(raw);
-
+                    }
                     try
                     {
                         foreach (string f in Directory.EnumerateFiles(raw, "*.*", SearchOption.AllDirectories))
                         {
                             if (BookParser.SupportedExtensions.Contains(Path.GetExtension(f)))
+                            {
                                 filePaths.Add(f);
+                            }
                         }
                     }
                     catch
@@ -765,6 +1304,7 @@ namespace StudyZone
         {
             _libraryMode = "all";
             _focusMode = false;
+            TocDrawer.Visibility = Visibility.Collapsed;
             RefreshLibrary();
             ShowPanel("library");
         }
@@ -926,35 +1466,26 @@ namespace StudyZone
             }
         }
 
-        private void TxtLibrarySearch_TextChanged(object sender, TextChangedEventArgs e)
-        {
-            if (_isReady) RefreshLibrary();
-        }
+        private void TxtLibrarySearch_TextChanged(object sender, TextChangedEventArgs e) { if (_isReady) RefreshLibrary(); }
+        private void CmbFormatFilter_SelectionChanged(object sender, SelectionChangedEventArgs e) { if (_isReady) RefreshLibrary(); }
+        private void CmbSortBooks_SelectionChanged(object sender, SelectionChangedEventArgs e) { if (_isReady) RefreshLibrary(); }
 
-        private void CmbFormatFilter_SelectionChanged(object sender, SelectionChangedEventArgs e)
-        {
-            if (_isReady) RefreshLibrary();
-        }
-
-        private void CmbSortBooks_SelectionChanged(object sender, SelectionChangedEventArgs e)
-        {
-            if (_isReady) RefreshLibrary();
-        }
+        // ============ NAVIGATION, ZOOM, ROTATE & TOC ============
 
         private async void BtnPrevPage_Click(object sender, RoutedEventArgs e)
         {
             if (_activeBook == null || _activeBook.CurrentPage <= 1) return;
-            int step = _settings.PageLayout == "double" ? 2 : 1;
+            int step = (_settings.ScrollMode == "pageLock" && _settings.PageLayout == "double") ? 2 : 1;
             _activeBook.CurrentPage = Math.Max(1, _activeBook.CurrentPage - step);
-            await RenderCurrentSpreadAsync();
+            await RenderCurrentViewAsync(scrollToActivePage: true);
         }
 
         private async void BtnNextPage_Click(object sender, RoutedEventArgs e)
         {
             if (_activeBook == null || _activeBook.CurrentPage >= _activeBook.PageCount) return;
-            int step = _settings.PageLayout == "double" ? 2 : 1;
+            int step = (_settings.ScrollMode == "pageLock" && _settings.PageLayout == "double") ? 2 : 1;
             _activeBook.CurrentPage = Math.Min(_activeBook.PageCount, _activeBook.CurrentPage + step);
-            await RenderCurrentSpreadAsync();
+            await RenderCurrentViewAsync(scrollToActivePage: true);
         }
 
         private async void BtnGoToPage_Click(object sender, RoutedEventArgs e)
@@ -963,7 +1494,7 @@ namespace StudyZone
             Window dialog = new Window
             {
                 Title = "Go to Page",
-                Width = 300,
+                Width = 310,
                 Height = 165,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 Owner = this,
@@ -974,7 +1505,7 @@ namespace StudyZone
             stack.Children.Add(new TextBlock { Text = "Enter page (1 – " + _activeBook.PageCount + "):", Foreground = (Brush)Application.Current.Resources["TextPrimary"], Margin = new Thickness(0, 0, 0, 8) });
             TextBox input = new TextBox { Text = _activeBook.CurrentPage.ToString(), Style = (Style)Application.Current.Resources["ModernTextBox"] };
             stack.Children.Add(input);
-            Button ok = new Button { Content = "Jump", IsDefault = true, Style = (Style)Application.Current.Resources["AccentButton"], Margin = new Thickness(0, 12, 0, 0), HorizontalAlignment = HorizontalAlignment.Right, Width = 80 };
+            Button ok = new Button { Content = "Jump", IsDefault = true, Style = (Style)Application.Current.Resources["AccentButton"], Margin = new Thickness(0, 12, 0, 0), HorizontalAlignment = HorizontalAlignment.Right, Width = 84 };
             ok.Click += (s, args) => { dialog.DialogResult = true; dialog.Close(); };
             stack.Children.Add(ok);
             dialog.Content = stack;
@@ -984,8 +1515,57 @@ namespace StudyZone
             if (dialog.ShowDialog() == true && int.TryParse(input.Text.Trim(), out int page))
             {
                 _activeBook.CurrentPage = Math.Max(1, Math.Min(_activeBook.PageCount, page));
-                await RenderCurrentSpreadAsync();
+                await RenderCurrentViewAsync(scrollToActivePage: true);
             }
+        }
+
+        private void BtnToggleToc_Click(object sender, RoutedEventArgs e)
+        {
+            bool open = TocDrawer.Visibility != Visibility.Visible;
+            if (open) RefreshTocDrawer();
+            TocDrawer.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private async void PdfOutlineList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (PdfOutlineList.SelectedItem is PdfOutlineItem item && _activeBook != null && item.PageNumber > 0)
+            {
+                int target = item.PageNumber;
+                PdfOutlineList.SelectedItem = null;
+                _activeBook.CurrentPage = Math.Max(1, Math.Min(_activeBook.PageCount, target));
+                TocDrawer.Visibility = Visibility.Collapsed;
+                await RenderCurrentViewAsync(scrollToActivePage: true);
+            }
+        }
+
+        private async void ReaderBookmarksList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (ReaderBookmarksList.SelectedItem is BookmarkEntry bm && _activeBook != null)
+            {
+                int target = bm.Page;
+                ReaderBookmarksList.SelectedItem = null;
+                _activeBook.CurrentPage = Math.Max(1, Math.Min(_activeBook.PageCount, target));
+                TocDrawer.Visibility = Visibility.Collapsed;
+                await RenderCurrentViewAsync(scrollToActivePage: true);
+            }
+        }
+
+        private async void SldPageScrub_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (!_isReady || _suppressUiEvents || _activeBook == null) return;
+            int target = (int)Math.Round(e.NewValue);
+            if (target != _activeBook.CurrentPage)
+            {
+                _activeBook.CurrentPage = Math.Max(1, Math.Min(_activeBook.PageCount, target));
+                TxtScrubLabel.Text = _activeBook.CurrentPage + " / " + _activeBook.PageCount;
+                await RenderCurrentViewAsync(scrollToActivePage: true);
+            }
+        }
+
+        private async void BtnRotatePage_Click(object sender, RoutedEventArgs e)
+        {
+            _pageRotation = (_pageRotation + 90) % 360;
+            await RenderCurrentViewAsync(scrollToActivePage: false);
         }
 
         private async void CmbReadingMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -993,7 +1573,7 @@ namespace StudyZone
             if (!_isReady || _suppressUiEvents) return;
             _settings.ReadingModeIndex = CmbReadingMode.SelectedIndex;
             PersistState();
-            if (ReaderPanel.Visibility == Visibility.Visible) await RenderCurrentSpreadAsync();
+            if (ReaderPanel.Visibility == Visibility.Visible) await RenderCurrentViewAsync(scrollToActivePage: false);
         }
 
         private async void BtnQuickInvert_Click(object sender, RoutedEventArgs e)
@@ -1003,7 +1583,7 @@ namespace StudyZone
             CmbReadingMode.SelectedIndex = _settings.ReadingModeIndex;
             _suppressUiEvents = false;
             PersistState();
-            await RenderCurrentSpreadAsync();
+            await RenderCurrentViewAsync(scrollToActivePage: false);
         }
 
         private async void BtnLayoutToggle_Click(object sender, RoutedEventArgs e)
@@ -1011,67 +1591,79 @@ namespace StudyZone
             _settings.PageLayout = _settings.PageLayout == "double" ? "single" : "double";
             BtnLayoutToggle.Content = _settings.PageLayout == "double" ? "2-Page" : "1-Page";
             PersistState();
-            await RenderCurrentSpreadAsync();
+            await RenderCurrentViewAsync(scrollToActivePage: true);
         }
 
-        private void BtnScrollMode_Click(object sender, RoutedEventArgs e)
+        private async void BtnScrollMode_Click(object sender, RoutedEventArgs e)
         {
             _settings.ScrollMode = _settings.ScrollMode == "continuous" ? "pageLock" : "continuous";
             BtnScrollMode.Content = _settings.ScrollMode == "continuous" ? "Continuous" : "Page-Lock";
             PersistState();
+            await RenderCurrentViewAsync(scrollToActivePage: true);
         }
 
         private async void BtnFitToggle_Click(object sender, RoutedEventArgs e)
         {
-            _settings.FitMode = _settings.FitMode == "fitPage" ? "fitWidth" : "fitPage";
-            _settings.Zoom = _settings.FitMode == "fitPage" ? 0.92 : 1.0;
-            BtnFitToggle.Content = _settings.FitMode == "fitPage" ? "Fit Page" : "Fit Width";
+            if (_settings.FitMode == "fitWidth")
+            {
+                _settings.FitMode = "fitPage";
+                _settings.Zoom = 1.0;
+                BtnFitToggle.Content = "Fit Page";
+            }
+            else if (_settings.FitMode == "fitPage")
+            {
+                _settings.FitMode = "manual";
+                _settings.Zoom = 1.0;
+                BtnFitToggle.Content = "Actual";
+            }
+            else
+            {
+                _settings.FitMode = "fitWidth";
+                _settings.Zoom = 1.0;
+                BtnFitToggle.Content = "Fit Width";
+            }
+            SyncSettingsToControls();
             PersistState();
-            await RenderCurrentSpreadAsync();
+            await RenderCurrentViewAsync(scrollToActivePage: false);
         }
 
         private async void BtnZoomIn_Click(object sender, RoutedEventArgs e)
         {
-            _settings.Zoom = Math.Min(2.4, Math.Round(_settings.Zoom + 0.12, 2));
+            _settings.Zoom = Math.Min(4.0, Math.Round(_settings.Zoom + 0.15, 2));
+            SyncSettingsToControls();
             PersistState();
-            await RenderCurrentSpreadAsync();
+            await RenderCurrentViewAsync(scrollToActivePage: false);
         }
 
         private async void BtnZoomOut_Click(object sender, RoutedEventArgs e)
         {
-            _settings.Zoom = Math.Max(0.55, Math.Round(_settings.Zoom - 0.12, 2));
+            _settings.Zoom = Math.Max(0.4, Math.Round(_settings.Zoom - 0.15, 2));
+            SyncSettingsToControls();
             PersistState();
-            await RenderCurrentSpreadAsync();
+            await RenderCurrentViewAsync(scrollToActivePage: false);
         }
 
+        private void SldFocusZoom_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (!_isReady || _suppressUiEvents || !_inReader) return;
+            _settings.Zoom = Math.Max(0.4, Math.Min(4.0, Math.Round(e.NewValue, 2)));
+            UpdateZoomLabels();
+            _zoomDebounceTimer.Stop();
+            _zoomDebounceTimer.Start();
+        }
+
+        // Strict Page-Lock wheel behavior: NEVER advances to next/previous page on wheel!
+        // Only Ctrl+Wheel zooms (up to 400% full screen).
         private async void ReaderScrollViewer_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
         {
             if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
             {
                 e.Handled = true;
                 _settings.Zoom = e.Delta > 0
-                    ? Math.Min(2.4, Math.Round(_settings.Zoom + 0.1, 2))
-                    : Math.Max(0.55, Math.Round(_settings.Zoom - 0.1, 2));
-                await RenderCurrentSpreadAsync();
-                return;
-            }
-
-            if (_settings.ScrollMode == "pageLock" && _activeBook != null)
-            {
-                bool atBottom = ReaderScrollViewer.VerticalOffset >= ReaderScrollViewer.ScrollableHeight - 2;
-                bool atTop = ReaderScrollViewer.VerticalOffset <= 2;
-                if (e.Delta < -60 && atBottom && _activeBook.CurrentPage < _activeBook.PageCount)
-                {
-                    e.Handled = true;
-                    _activeBook.CurrentPage++;
-                    await RenderCurrentSpreadAsync();
-                }
-                else if (e.Delta > 60 && atTop && _activeBook.CurrentPage > 1)
-                {
-                    e.Handled = true;
-                    _activeBook.CurrentPage--;
-                    await RenderCurrentSpreadAsync();
-                }
+                    ? Math.Min(4.0, Math.Round(_settings.Zoom + 0.12, 2))
+                    : Math.Max(0.4, Math.Round(_settings.Zoom - 0.12, 2));
+                SyncSettingsToControls();
+                await RenderCurrentViewAsync(scrollToActivePage: false);
             }
         }
 
@@ -1125,7 +1717,7 @@ namespace StudyZone
             int target = _searchHitPages[_searchHitIndex];
             TxtSearchStatus.Text = (_searchHitIndex + 1) + " / " + _searchHitPages.Count + " (p." + target + ")";
             _activeBook.CurrentPage = target;
-            await RenderCurrentSpreadAsync();
+            await RenderCurrentViewAsync(scrollToActivePage: true);
         }
 
         private void BtnBookmark_Click(object sender, RoutedEventArgs e)
@@ -1149,6 +1741,7 @@ namespace StudyZone
                 MessageBox.Show("Bookmarked: " + _activeBook.Title + " — Page " + _activeBook.CurrentPage, "Study Zone", MessageBoxButton.OK, MessageBoxImage.Information);
             }
             RefreshBookmarksList();
+            if (TocDrawer.Visibility == Visibility.Visible) RefreshTocDrawer();
             PersistState();
         }
 
@@ -1169,6 +1762,28 @@ namespace StudyZone
                 BookRecord match = _books.FirstOrDefault(b => b.Id == entry.BookId);
                 if (match != null) await OpenBookAsync(match, entry.Page);
             }
+        }
+
+        private void BtnDocInfo_Click(object sender, RoutedEventArgs e)
+        {
+            if (_activeBook == null) return;
+            DpiScale dpi = VisualTreeHelper.GetDpi(this);
+            double mb = _activeBook.FileSizeBytes / (1024.0 * 1024.0);
+            int outlineCount = _activeBook.Format == "PDF" && !_activeBook.IsSample ? _pdfService.Outlines.Count : 0;
+            MessageBox.Show(
+                "Title: " + _activeBook.Title + "\n" +
+                "Format: " + _activeBook.Format + "\n" +
+                "Pages: " + _activeBook.PageCount + "\n" +
+                "Current Page: " + _activeBook.CurrentPage + "\n" +
+                "File Size: " + mb.ToString("0.00") + " MB\n" +
+                "Embedded PDF Topics: " + outlineCount + "\n" +
+                "Display DPI Scale: " + (int)Math.Round(dpi.DpiScaleX * 100) + "%\n" +
+                "Screen Sleep Lock: Active (Restores automatically on exit)\n" +
+                "Scroll Mode: " + (_settings.ScrollMode == "continuous" ? "Continuous Full-PDF" : "Strict Page-Lock") + "\n" +
+                "Path: " + (string.IsNullOrEmpty(_activeBook.FilePath) ? "Built-in Example" : _activeBook.FilePath),
+                "Study Zone — Document Info",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
         }
 
         private async void BtnTranslate_Click(object sender, RoutedEventArgs e)
@@ -1201,33 +1816,50 @@ namespace StudyZone
             MessageBox.Show(res.Result, res.Ok ? "Translated to Bengali (" + res.DetectedLang + ")" : "Translate Unavailable", MessageBoxButton.OK, MessageBoxImage.Information);
         }
 
+        // ============ FOCUS MODE & TOOLBAR TOGGLES ============
+
         private void BtnFocusMode_Click(object sender, RoutedEventArgs e)
         {
             _focusMode = !_focusMode;
             _toolbarVisible = !_focusMode;
-            ApplyChromeVisibility();
+            ApplyReaderChrome();
+            UpdateFocusBlinkState();
+
+            if (_focusMode)
+            {
+                ShowAutoHideOverlays();
+                RestartIdleTimer();
+            }
         }
 
         private void BtnToggleToolbar_Click(object sender, RoutedEventArgs e)
         {
             _toolbarVisible = !_toolbarVisible;
-            ApplyChromeVisibility();
+            ApplyReaderChrome();
+            if (!_toolbarVisible)
+            {
+                ShowAutoHideOverlays();
+                RestartIdleTimer();
+            }
         }
 
         private void BtnRestoreControls_Click(object sender, RoutedEventArgs e)
         {
             _focusMode = false;
             _toolbarVisible = true;
-            ApplyChromeVisibility();
+            _mouseIdleTimer.Stop();
+            ApplyReaderChrome();
+            UpdateFocusBlinkState();
         }
 
-        private void ApplyChromeVisibility()
+        private void ApplyReaderChrome()
         {
             ReaderToolbar.Visibility = _toolbarVisible ? Visibility.Visible : Visibility.Collapsed;
-            FloatingScrollBar.Visibility = _toolbarVisible ? Visibility.Visible : Visibility.Collapsed;
-            BtnRestoreToolbar.Visibility = _toolbarVisible ? Visibility.Collapsed : Visibility.Visible;
-            SidebarCol.Width = _focusMode ? new GridLength(0) : new GridLength(244);
-            SidebarPanel.Visibility = _focusMode ? Visibility.Collapsed : Visibility.Visible;
+            if (_toolbarVisible && !_focusMode)
+            {
+                BtnRestoreToolbar.Visibility = Visibility.Collapsed;
+                FocusZoomPanel.Visibility = Visibility.Collapsed;
+            }
         }
 
         private void BtnFullscreen_Click(object sender, RoutedEventArgs e)
@@ -1248,7 +1880,7 @@ namespace StudyZone
         {
             _autoScrolling = !_autoScrolling;
             _scrollDirection = 1;
-            BtnAutoScroll.Content = _autoScrolling ? "⏸ Pause" : "▶ Play";
+            BtnAutoScroll.Content = _autoScrolling ? "⏸ Pause" : "▶ Scroll";
         }
 
         private void BtnReverseScroll_Click(object sender, RoutedEventArgs e)
@@ -1273,7 +1905,7 @@ namespace StudyZone
             _settings.InversionIntensity = SldInvert.Value;
             _settings.ColorIntensity = SldColorIntensity.Value;
             UpdateSliderLabels();
-            if (ReaderPanel.Visibility == Visibility.Visible) await RenderCurrentSpreadAsync();
+            if (ReaderPanel.Visibility == Visibility.Visible) await RenderCurrentViewAsync(scrollToActivePage: false);
         }
 
         private async void BtnApplyCustomColors_Click(object sender, RoutedEventArgs e)
@@ -1285,7 +1917,7 @@ namespace StudyZone
             CmbReadingMode.SelectedIndex = 6;
             _suppressUiEvents = false;
             PersistState();
-            if (ReaderPanel.Visibility == Visibility.Visible) await RenderCurrentSpreadAsync();
+            if (ReaderPanel.Visibility == Visibility.Visible) await RenderCurrentViewAsync(scrollToActivePage: false);
         }
 
         private async void BtnResetColors_Click(object sender, RoutedEventArgs e)
@@ -1297,7 +1929,7 @@ namespace StudyZone
             _settings.ReadingModeIndex = 0;
             SyncSettingsToControls();
             PersistState();
-            if (ReaderPanel.Visibility == Visibility.Visible) await RenderCurrentSpreadAsync();
+            if (ReaderPanel.Visibility == Visibility.Visible) await RenderCurrentViewAsync(scrollToActivePage: false);
         }
 
         private async void LayoutSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -1306,7 +1938,7 @@ namespace StudyZone
             _settings.ColumnWidth = SldColumnWidth.Value;
             _settings.TextFontSize = SldFontSize.Value;
             UpdateSliderLabels();
-            if (ReaderPanel.Visibility == Visibility.Visible) await RenderCurrentSpreadAsync();
+            if (ReaderPanel.Visibility == Visibility.Visible) await RenderCurrentViewAsync(scrollToActivePage: false);
         }
 
         private void ChkAutoSave_Changed(object sender, RoutedEventArgs e)
@@ -1331,23 +1963,31 @@ namespace StudyZone
             }
         }
 
-        private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+        private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
         {
             bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control;
             bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
             bool inText = Keyboard.FocusedElement is TextBox;
 
             if (e.Key == Key.F11) { BtnFullscreen_Click(sender, e); e.Handled = true; return; }
-            if (ctrl && shift && e.Key == Key.T) { BtnToggleToolbar_Click(sender, e); e.Handled = true; return; }
-            if (ctrl && shift && e.Key == Key.F && ReaderPanel.Visibility == Visibility.Visible) { BtnFocusMode_Click(sender, e); e.Handled = true; return; }
-            if (inText) return;
+            if (ctrl && shift && e.Key == Key.T && _inReader) { BtnToggleToolbar_Click(sender, e); e.Handled = true; return; }
+            if (ctrl && shift && e.Key == Key.F && _inReader) { BtnFocusMode_Click(sender, e); e.Handled = true; return; }
+            if (ctrl && e.Key == Key.O) { BtnAddBooks_Click(sender, e); e.Handled = true; return; }
+            if (inText || !_inReader) return;
 
-            if (ctrl && e.Key == Key.B && ReaderPanel.Visibility == Visibility.Visible) { BtnBookmark_Click(sender, e); e.Handled = true; }
-            else if (ctrl && e.Key == Key.G && ReaderPanel.Visibility == Visibility.Visible) { BtnGoToPage_Click(sender, e); e.Handled = true; }
-            else if (ctrl && e.Key == Key.F && ReaderPanel.Visibility == Visibility.Visible) { BtnToggleSearch_Click(sender, e); e.Handled = true; }
-            else if (e.Key == Key.Right && ReaderPanel.Visibility == Visibility.Visible) { BtnNextPage_Click(sender, e); e.Handled = true; }
-            else if (e.Key == Key.Left && ReaderPanel.Visibility == Visibility.Visible) { BtnPrevPage_Click(sender, e); e.Handled = true; }
-            else if (e.Key == Key.Space && ReaderPanel.Visibility == Visibility.Visible) { BtnAutoScroll_Click(sender, e); e.Handled = true; }
+            if (ctrl && e.Key == Key.B) { BtnBookmark_Click(sender, e); e.Handled = true; }
+            else if (ctrl && e.Key == Key.G) { BtnGoToPage_Click(sender, e); e.Handled = true; }
+            else if (ctrl && e.Key == Key.F) { BtnToggleSearch_Click(sender, e); e.Handled = true; }
+            else if (ctrl && e.Key == Key.R) { BtnRotatePage_Click(sender, e); e.Handled = true; }
+            else if (ctrl && (e.Key == Key.OemPlus || e.Key == Key.Add)) { BtnZoomIn_Click(sender, e); e.Handled = true; }
+            else if (ctrl && (e.Key == Key.OemMinus || e.Key == Key.Subtract)) { BtnZoomOut_Click(sender, e); e.Handled = true; }
+            else if (ctrl && e.Key == Key.D0) { _settings.FitMode = "fitWidth"; _settings.Zoom = 1.0; SyncSettingsToControls(); await RenderCurrentViewAsync(); e.Handled = true; }
+            else if (ctrl && e.Key == Key.D1) { _settings.FitMode = "manual"; _settings.Zoom = 1.0; SyncSettingsToControls(); await RenderCurrentViewAsync(); e.Handled = true; }
+            else if (e.Key == Key.Home && _activeBook != null) { _activeBook.CurrentPage = 1; await RenderCurrentViewAsync(true); e.Handled = true; }
+            else if (e.Key == Key.End && _activeBook != null) { _activeBook.CurrentPage = _activeBook.PageCount; await RenderCurrentViewAsync(true); e.Handled = true; }
+            else if (e.Key == Key.Right) { BtnNextPage_Click(sender, e); e.Handled = true; }
+            else if (e.Key == Key.Left) { BtnPrevPage_Click(sender, e); e.Handled = true; }
+            else if (e.Key == Key.Space) { BtnAutoScroll_Click(sender, e); e.Handled = true; }
         }
     }
 }
