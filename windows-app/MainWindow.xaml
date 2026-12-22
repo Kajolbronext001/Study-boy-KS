@@ -643,7 +643,7 @@
                                 </Border>
                                 <StackPanel VerticalAlignment="Center">
                                     <TextBlock Text="Study Zone" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" />
-                                    <TextBlock Text="BOOKS with Kajol Bro · v2.1 (Win 10 / 11+ x64)" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMuted}" />
+                                    <TextBlock Text="BOOKS with Kajol Bro · v2.2 (Win 10 / 11+ x64)" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMuted}" />
                                 </StackPanel>
                             </StackPanel>
 
@@ -656,7 +656,21 @@
                                 <Button Content="Telegram: ksbd100" Tag="https://t.me/ksbd100" Click="BtnOpenLink_Click" Style="{StaticResource ModernButton}" />
                             </StackPanel>
 
-                            <TextBlock Text="Strictly reading-only &amp; offline-first. High-DPI native WinRT PDF rendering, seamless full-document Continuous Scroll, strict Page-Lock, Focus Mode with 800ms auto-hide glass overlays, embedded PDF outlines/bookmarks, screen-sleep prevention while reading, and zero ads, zero tracking, zero background services." FontSize="13" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" LineHeight="21" />
+                            <TextBlock Text="Strictly reading-only &amp; offline-first. High-DPI native WinRT PDF rendering, ultra-fast ±5 page smart preloading &amp; caching, seamless full-document Continuous Scroll, strict Page-Lock, Focus Mode with 800ms auto-hide glass overlays, embedded PDF outlines/bookmarks, screen-sleep prevention while reading, and zero ads, zero tracking, zero background services." FontSize="13" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" LineHeight="21" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Donate & Support Developer -->
+                    <Border Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1" CornerRadius="18" Padding="24" Margin="0,16,0,0">
+                        <StackPanel>
+                            <TextBlock Text="Donate &amp; Support Developer" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,12" />
+                            <DockPanel LastChildFill="True">
+                                <Button DockPanel.Dock="Right" Content="Copy Number" Click="BtnCopyBkash_Click" Style="{StaticResource AccentButton}" Padding="16,8" VerticalAlignment="Center" Margin="14,0,0,0" ToolTip="Copy bKash number 01787850840" />
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="Payment Method: বিকাশ (bKash)" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,4" />
+                                    <TextBlock Text="bKash Number: 01787850840" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" />
+                                </StackPanel>
+                            </DockPanel>
                         </StackPanel>
                     </Border>
                 </StackPanel>

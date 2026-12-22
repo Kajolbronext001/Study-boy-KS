@@ -10,9 +10,9 @@
     <AssemblyName>StudyZone</AssemblyName>
     <RootNamespace>StudyZone</RootNamespace>
     <ApplicationIcon>Assets\StudyZone.ico</ApplicationIcon>
-    <Version>2.1.0</Version>
-    <AssemblyVersion>2.1.0.0</AssemblyVersion>
-    <FileVersion>2.1.0.0</FileVersion>
+    <Version>2.2.0</Version>
+    <AssemblyVersion>2.2.0.0</AssemblyVersion>
+    <FileVersion>2.2.0.0</FileVersion>
     <Authors>Kajol Sardar</Authors>
     <Company>Study Zone</Company>
     <Product>Study Zone — BOOKS with Kajol Bro</Product>

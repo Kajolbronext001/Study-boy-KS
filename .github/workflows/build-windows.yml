@@ -74,8 +74,8 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.1.${{ github.run_number }}
-          name: Study Zone v2.1.${{ github.run_number }} — BOOKS with Kajol Bro (Win 10/11 x64)
+          tag_name: v2.2.${{ github.run_number }}
+          name: Study Zone v2.2.${{ github.run_number }} — BOOKS with Kajol Bro (Win 10/11 x64)
           body: |
             Automatic self-contained **Windows 10 / 11 / Future (64-bit)** build for **Study Zone** by Kajol Sardar / Kajol Sir.
 

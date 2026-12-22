@@ -85,7 +85,7 @@ namespace StudyZone
             _focusBlinkRestoreTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
             _focusBlinkRestoreTimer.Tick += OnFocusBlinkEnd;
 
-            _continuousRenderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(55) };
+            _continuousRenderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(20) };
             _continuousRenderTimer.Tick += async (s, e) =>
             {
                 _continuousRenderTimer.Stop();
@@ -134,6 +134,7 @@ namespace StudyZone
             _continuousRenderTimer.Stop();
             _zoomDebounceTimer.Stop();
             _renderCts?.Cancel();
+            _pdfService.CancelPreload();
             _pdfService.Dispose();
             PowerHelper.AllowSleep();
             PersistState();
@@ -863,6 +864,12 @@ namespace StudyZone
             {
                 SecondaryPageSurface.Visibility = Visibility.Collapsed;
             }
+
+            // Smart ±5 background preloading (previous 5 & next 5 pages) for instant next/prev turns
+            if (!token.IsCancellationRequested && !_activeBook.IsSample && _activeBook.Format == "PDF" && _pdfService.IsLoaded)
+            {
+                _pdfService.SchedulePreloadWindow(_activeBook.CurrentPage, sharpPx, colorSettings, _pageRotation, radius: 5);
+            }
         }
 
         // ============ TRUE SEAMLESS FULL-DOCUMENT CONTINUOUS MODE ============
@@ -1000,8 +1007,9 @@ namespace StudyZone
             ColorEffectSettings colorSettings = BuildColorSettings();
             string signature = sharpPx + "|" + _settings.ReadingModeIndex + "|" + _settings.Brightness + "|" + _settings.Contrast + "|" + _settings.InversionIntensity + "|" + _settings.ColorIntensity + "|" + _pageRotation + "|" + _settings.CustomBgHex + "|" + _settings.CustomTextHex;
 
-            double viewTop = ReaderScrollViewer.VerticalOffset - 900;
-            double viewBottom = ReaderScrollViewer.VerticalOffset + ReaderScrollViewer.ViewportHeight + 1100;
+            double viewTop = ReaderScrollViewer.VerticalOffset - 1400;
+            double viewBottom = ReaderScrollViewer.VerticalOffset + ReaderScrollViewer.ViewportHeight + 1600;
+            int activePage = _activeBook.CurrentPage;
             double acc = 0;
 
             List<ContinuousSlot> toRender = new List<ContinuousSlot>();
@@ -1010,10 +1018,11 @@ namespace StudyZone
                 double h = double.IsNaN(slot.Surface.Height)
                     ? Math.Max(360, slot.Surface.ActualHeight)
                     : slot.Surface.Height;
-                bool inRange = (acc + h >= viewTop) && (acc <= viewBottom);
+                bool nearViewport = (acc + h >= viewTop) && (acc <= viewBottom);
+                bool inPreloadWindow = Math.Abs(slot.PageNumber - activePage) <= 5;
                 acc += h + 18;
 
-                if (inRange)
+                if (nearViewport || inPreloadWindow)
                 {
                     if ((!slot.IsRendered || slot.RenderedSignature != signature) && !slot.IsRendering)
                     {
@@ -1022,20 +1031,31 @@ namespace StudyZone
                 }
                 else if (slot.IsRendered)
                 {
-                    // Release far-off decoded bitmaps to stay ultra-lightweight
+                    // Release far-off decoded bitmaps outside ±5 buffer to keep RAM healthy
                     slot.ImageTarget.Source = null;
                     slot.IsRendered = false;
                 }
             }
+
+            // Render nearest pages to current view first for zero perceived delay
+            toRender.Sort((a, b) => Math.Abs(a.PageNumber - activePage).CompareTo(Math.Abs(b.PageNumber - activePage)));
 
             foreach (ContinuousSlot slot in toRender)
             {
                 slot.IsRendering = true;
                 try
                 {
-                    BitmapSource bmp = isNativePdf
-                        ? await _pdfService.RenderPageAsync(slot.PageNumber, sharpPx, colorSettings, _pageRotation)
-                        : await Task.Run(() => BookParser.LoadCbzPageBitmap(_activeBook.FilePath, _activeBook.Pages[slot.PageNumber - 1].ImageEntryName, colorSettings));
+                    // Instant 0ms fast path if already warm in PDF two-tier cache
+                    BitmapSource bmp = null;
+                    if (isNativePdf)
+                    {
+                        bmp = _pdfService.TryGetCachedPage(slot.PageNumber, sharpPx, colorSettings, _pageRotation)
+                              ?? await _pdfService.RenderPageAsync(slot.PageNumber, sharpPx, colorSettings, _pageRotation);
+                    }
+                    else
+                    {
+                        bmp = await Task.Run(() => BookParser.LoadCbzPageBitmap(_activeBook.FilePath, _activeBook.Pages[slot.PageNumber - 1].ImageEntryName, colorSettings));
+                    }
 
                     if (bmp != null && _settings.ScrollMode == "continuous")
                     {
@@ -1055,6 +1075,12 @@ namespace StudyZone
                 {
                     slot.IsRendering = false;
                 }
+            }
+
+            // Keep ±5 pages warm in background cache after current view updates
+            if (isNativePdf)
+            {
+                _pdfService.SchedulePreloadWindow(_activeBook.CurrentPage, sharpPx, colorSettings, _pageRotation, radius: 5);
             }
         }
 
@@ -1085,6 +1111,17 @@ namespace StudyZone
 
                 try
                 {
+                    if (isNativePdf)
+                    {
+                        // Instant 0ms display when page was preloaded in the ±5 cache window
+                        BitmapSource cached = _pdfService.TryGetCachedPage(pageNum, sharpPx, colorSettings, _pageRotation);
+                        if (cached != null)
+                        {
+                            imageTarget.Source = cached;
+                            return;
+                        }
+                    }
+
                     BitmapSource bmp = isNativePdf
                         ? await _pdfService.RenderPageAsync(pageNum, sharpPx, colorSettings, _pageRotation, token)
                         : await Task.Run(() => BookParser.LoadCbzPageBitmap(book.FilePath, book.Pages[pageNum - 1].ImageEntryName, colorSettings), token);
@@ -1946,6 +1983,20 @@ namespace StudyZone
             if (!_isReady || _suppressUiEvents) return;
             _settings.AutoSavePosition = ChkAutoSave.IsChecked == true;
             PersistState();
+        }
+
+        private void BtnCopyBkash_Click(object sender, RoutedEventArgs e)
+        {
+            const string bkashNumber = "01787850840";
+            try
+            {
+                Clipboard.SetText(bkashNumber);
+                MessageBox.Show("bKash number copied: " + bkashNumber, "Donate & Support Developer", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch
+            {
+                MessageBox.Show("bKash Number: " + bkashNumber, "Donate & Support Developer", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
         }
 
         private void BtnOpenLink_Click(object sender, RoutedEventArgs e)
