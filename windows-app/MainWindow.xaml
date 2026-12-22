@@ -48,12 +48,12 @@
                 <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
                     <Border Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource BorderBrushSoft}" BorderThickness="1" CornerRadius="12" Padding="8" Margin="0,0,0,10">
                         <StackPanel>
-                            <TextBlock Text="Water Glass Theme" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextMuted}" Margin="4,0,0,6" />
+                            <TextBlock Text="UI Theme Style" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextMuted}" Margin="4,0,0,6" />
                             <UniformGrid Columns="4">
-                                <Button Content="Day" Click="BtnThemeDay_Click" Style="{StaticResource ModernButton}" Padding="4,5" Margin="2" FontSize="11" ToolTip="Light Day Glass" />
-                                <Button Content="Dark" Click="BtnThemeDark_Click" Style="{StaticResource ModernButton}" Padding="4,5" Margin="2" FontSize="11" ToolTip="Dark Water Glass" />
-                                <Button Content="Color" Click="BtnThemeColor_Click" Style="{StaticResource ModernButton}" Padding="4,5" Margin="2" FontSize="11" ToolTip="Vibrant Color Glass" />
-                                <Button Content="Neon" Click="BtnThemeNeon_Click" Style="{StaticResource ModernButton}" Padding="4,5" Margin="2" FontSize="11" ToolTip="Neon Gaming Glass" />
+                                <Button Content="Day" Click="BtnThemeDay_Click" Style="{StaticResource ModernButton}" Padding="4,5" Margin="2" FontSize="11" ToolTip="Day Mode: White bg, Blue transparent buttons, Black text" />
+                                <Button Content="Dark" Click="BtnThemeDark_Click" Style="{StaticResource ModernButton}" Padding="4,5" Margin="2" FontSize="11" ToolTip="Dark Mode: Dark bg, Red transparent buttons, White text" />
+                                <Button Content="RGB" Click="BtnThemeColor_Click" Style="{StaticResource ModernButton}" Padding="4,5" Margin="2" FontSize="11" ToolTip="Color Mode (RGB): Multicolor gradient &amp; stylish gradient buttons" />
+                                <Button Content="Neon" Click="BtnThemeNeon_Click" Style="{StaticResource ModernButton}" Padding="4,5" Margin="2" FontSize="11" ToolTip="Neon Mode: Futuristic gaming style with moving RGB DJ lights" />
                             </UniformGrid>
                         </StackPanel>
                     </Border>
@@ -255,7 +255,7 @@
 
                         <!-- Right -->
                         <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
-                            <ComboBox x:Name="CmbReadingMode" Width="130" Height="31" Margin="6,0,5,0" SelectionChanged="CmbReadingMode_SelectionChanged" ToolTip="Full-page pixel color mode">
+                            <ComboBox x:Name="CmbReadingMode" Width="140" Height="31" Margin="6,0,5,0" SelectionChanged="CmbReadingMode_SelectionChanged" ToolTip="Full-page pixel color &amp; eye protection mode">
                                 <ComboBoxItem Content="Original Color" IsSelected="True" />
                                 <ComboBoxItem Content="Pure Dark Mode" />
                                 <ComboBoxItem Content="Eye Protection" />
@@ -263,6 +263,9 @@
                                 <ComboBoxItem Content="Sepia Mode" />
                                 <ComboBoxItem Content="Grayscale Mode" />
                                 <ComboBoxItem Content="Custom Colors" />
+                                <ComboBoxItem Content="Soft Amber Night" />
+                                <ComboBoxItem Content="Mint Calm (Sage)" />
+                                <ComboBoxItem Content="Twilight Blue" />
                             </ComboBox>
                             <Button Content="↻" Click="BtnRotatePage_Click" Style="{StaticResource ModernButton}" Padding="8,5" FontSize="13" Margin="0,0,4,0" ToolTip="Rotate page 90° (Ctrl+R)" />
                             <Button x:Name="BtnLayoutToggle" Content="1-Page" Click="BtnLayoutToggle_Click" Style="{StaticResource ModernButton}" Padding="8,5" FontSize="11.5" Margin="0,0,4,0" ToolTip="Toggle Single / Two-Page layout" />
@@ -552,8 +555,20 @@
                     <!-- Full-Page Color Effects -->
                     <Border Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource BorderBrushSoft}" BorderThickness="1" CornerRadius="16" Padding="20" Margin="0,0,0,14">
                         <StackPanel>
-                            <TextBlock Text="Full-Page Pixel Color Adjustments" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,4" />
-                            <TextBlock Text="Applies to every pixel including scanned PDFs, photos, diagrams, and CBZ comic pages. Original files are never altered." FontSize="12" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,14" TextWrapping="Wrap" />
+                            <TextBlock Text="Full-Page Pixel Color &amp; Eye Protection" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,4" />
+                            <TextBlock Text="Applies smoothly to every pixel including scanned PDFs, photos, diagrams, and CBZ comic pages. Original files are never altered." FontSize="12" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,12" TextWrapping="Wrap" />
+
+                            <TextBlock Text="Quick Reading Mode Presets" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,8" />
+                            <WrapPanel Margin="0,0,0,14">
+                                <Button Content="Original" Tag="0" Click="BtnQuickReadingMode_Click" Style="{StaticResource ModernButton}" Margin="0,0,6,6" Padding="10,5" FontSize="11.5" />
+                                <Button Content="Pure Dark" Tag="1" Click="BtnQuickReadingMode_Click" Style="{StaticResource ModernButton}" Margin="0,0,6,6" Padding="10,5" FontSize="11.5" />
+                                <Button Content="Eye Protection" Tag="2" Click="BtnQuickReadingMode_Click" Style="{StaticResource AccentButton}" Margin="0,0,6,6" Padding="10,5" FontSize="11.5" />
+                                <Button Content="Full Invert" Tag="3" Click="BtnQuickReadingMode_Click" Style="{StaticResource ModernButton}" Margin="0,0,6,6" Padding="10,5" FontSize="11.5" />
+                                <Button Content="Sepia" Tag="4" Click="BtnQuickReadingMode_Click" Style="{StaticResource ModernButton}" Margin="0,0,6,6" Padding="10,5" FontSize="11.5" />
+                                <Button Content="Soft Amber Night" Tag="7" Click="BtnQuickReadingMode_Click" Style="{StaticResource ModernButton}" Margin="0,0,6,6" Padding="10,5" FontSize="11.5" />
+                                <Button Content="Mint Calm" Tag="8" Click="BtnQuickReadingMode_Click" Style="{StaticResource ModernButton}" Margin="0,0,6,6" Padding="10,5" FontSize="11.5" />
+                                <Button Content="Twilight Blue" Tag="9" Click="BtnQuickReadingMode_Click" Style="{StaticResource ModernButton}" Margin="0,0,6,6" Padding="10,5" FontSize="11.5" />
+                            </WrapPanel>
 
                             <Grid Margin="0,0,0,10">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="170" /><ColumnDefinition Width="*" /><ColumnDefinition Width="52" /></Grid.ColumnDefinitions>
@@ -643,7 +658,7 @@
                                 </Border>
                                 <StackPanel VerticalAlignment="Center">
                                     <TextBlock Text="Study Zone" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" />
-                                    <TextBlock Text="BOOKS with Kajol Bro · v2.2 (Win 10 / 11+ x64)" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMuted}" />
+                                    <TextBlock Text="BOOKS with Kajol Bro · v2.3 (Win 10 / 11+ x64)" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMuted}" />
                                 </StackPanel>
                             </StackPanel>
 

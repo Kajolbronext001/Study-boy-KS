@@ -14,7 +14,10 @@ namespace StudyZone.Services
         FullInvert,
         Sepia,
         Grayscale,
-        Custom
+        Custom,
+        SoftAmberNight,
+        MintCalm,
+        TwilightBlue
     }
 
     public sealed class ColorEffectSettings
@@ -31,7 +34,8 @@ namespace StudyZone.Services
     /// <summary>
     /// High-speed full-page pixel processor operating on the final rendered page bitmap.
     /// Transforms text, photographs, charts, diagrams, and scanned pages uniformly.
-    /// Never modifies source book/PDF files. Compatible with .NET Framework 4.8 and .NET 8.
+    /// Includes enhanced Eye Protection, Soft Amber Night, Mint Calm, and Twilight Blue modes.
+    /// Never modifies source book/PDF files.
     /// </summary>
     public static class ColorEffectsProcessor
     {
@@ -84,19 +88,20 @@ namespace StudyZone.Services
 
                             case ReadingMode.PureDark:
                             {
+                                // Refined soft OLED dark mode (reduces harsh text halation for long sessions)
                                 double lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
                                 double ir = 255.0 - r;
                                 double ig = 255.0 - g;
                                 double ib = 255.0 - b;
-                                double tr = ir < 38.0 ? ir * 0.18 : ir * 0.98 + 4.0;
-                                double tg = ig < 38.0 ? ig * 0.18 : ig * 0.98 + 4.0;
-                                double tb = ib < 38.0 ? ib * 0.18 : ib * 0.98 + 6.0;
+                                double tr = ir < 34.0 ? 12.0 + ir * 0.20 : ir * 0.94 + 8.0;
+                                double tg = ig < 34.0 ? 13.0 + ig * 0.20 : ig * 0.94 + 9.0;
+                                double tb = ib < 34.0 ? 17.0 + ib * 0.20 : ib * 0.93 + 12.0;
                                 if (lum > 0.92)
                                 {
                                     double push = (lum - 0.92) / 0.08;
-                                    tr *= (1.0 - push);
-                                    tg *= (1.0 - push);
-                                    tb *= (1.0 - push);
+                                    tr = tr * (1.0 - push) + 10.0 * push;
+                                    tg = tg * (1.0 - push) + 12.0 * push;
+                                    tb = tb * (1.0 - push) + 16.0 * push;
                                 }
                                 r += (tr - r) * inv;
                                 g += (tg - g) * inv;
@@ -105,10 +110,17 @@ namespace StudyZone.Services
                             }
 
                             case ReadingMode.EyeProtection:
-                                r += ((r * 0.96 + 8.0) - r) * sat;
-                                g += ((g * 0.91 + 4.0) - g) * sat;
-                                b += ((b * 0.74) - b) * sat;
+                            {
+                                // Upgraded Eye Protection: warm anti-blue-light cream tint with crisp readable ink
+                                double blend = Math.Min(1.0, sat);
+                                double tr = Math.Min(248.0, r * 0.95 + 10.0);
+                                double tg = Math.Min(236.0, g * 0.90 + 5.0);
+                                double tb = b * 0.64;
+                                r += (tr - r) * blend;
+                                g += (tg - g) * blend;
+                                b += (tb - b) * blend;
                                 break;
+                            }
 
                             case ReadingMode.Sepia:
                             {
@@ -138,6 +150,47 @@ namespace StudyZone.Services
                                 double tr = settings.CustomText.R + (settings.CustomBackground.R - settings.CustomText.R) * lum;
                                 double tg = settings.CustomText.G + (settings.CustomBackground.G - settings.CustomText.G) * lum;
                                 double tb = settings.CustomText.B + (settings.CustomBackground.B - settings.CustomText.B) * lum;
+                                r += (tr - r) * inv;
+                                g += (tg - g) * inv;
+                                b += (tb - b) * inv;
+                                break;
+                            }
+
+                            case ReadingMode.SoftAmberNight:
+                            {
+                                // Ultra-comfort late-night amber mode (near-zero blue glare)
+                                double lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
+                                // Dark warm espresso bg (32,24,18) -> soft golden-cream text (244,218,170)
+                                double tr = 244.0 + (32.0 - 244.0) * lum;
+                                double tg = 218.0 + (24.0 - 218.0) * lum;
+                                double tb = 170.0 + (18.0 - 170.0) * lum;
+                                r += (tr - r) * inv;
+                                g += (tg - g) * inv;
+                                b += (tb - b) * inv;
+                                break;
+                            }
+
+                            case ReadingMode.MintCalm:
+                            {
+                                // Soft sage/mint paper tint for relaxed long daytime study
+                                double blend = Math.Min(1.0, sat);
+                                double tr = r * 0.87 + 12.0;
+                                double tg = g * 0.94 + 10.0;
+                                double tb = b * 0.88 + 10.0;
+                                r += (tr - r) * blend;
+                                g += (tg - g) * blend;
+                                b += (tb - b) * blend;
+                                break;
+                            }
+
+                            case ReadingMode.TwilightBlue:
+                            {
+                                // Evening focus slate-blue dark mode with soft cool-ivory text
+                                double lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
+                                // Midnight blue bg (17,26,44) -> soft cool ivory text (228,236,248)
+                                double tr = 228.0 + (17.0 - 228.0) * lum;
+                                double tg = 236.0 + (26.0 - 236.0) * lum;
+                                double tb = 248.0 + (44.0 - 248.0) * lum;
                                 r += (tr - r) * inv;
                                 g += (tg - g) * inv;
                                 b += (tb - b) * inv;

@@ -1,6 +1,6 @@
 ; Study Zone v2.0 — Professional Windows 10 / 11 / Future x64 Installer (Inno Setup 6)
 #define MyAppName "Study Zone"
-#define MyAppVersion "2.2.0"
+#define MyAppVersion "2.3.0"
 #define MyAppPublisher "Kajol Sardar"
 #define MyAppExeName "StudyZone.exe"
 

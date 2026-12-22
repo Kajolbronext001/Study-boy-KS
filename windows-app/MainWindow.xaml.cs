@@ -63,6 +63,11 @@ namespace StudyZone
         private readonly DispatcherTimer _continuousRenderTimer;
         // Debounce timer for smooth vertical zoom slider dragging
         private readonly DispatcherTimer _zoomDebounceTimer;
+        // Lightweight Neon DJ RGB light timer (active ONLY in Neon Mode; 0% CPU in other themes)
+        private readonly DispatcherTimer _neonTimer;
+        private LinearGradientBrush _neonBorderBrush;
+        private LinearGradientBrush _neonHaloBrush;
+        private double _neonPhase;
 
         private readonly Stopwatch _clock = Stopwatch.StartNew();
         private double _lastTickSec;
@@ -99,6 +104,9 @@ namespace StudyZone
                 if (_inReader) await RenderCurrentViewAsync(scrollToActivePage: false);
             };
 
+            _neonTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(55) };
+            _neonTimer.Tick += OnNeonAnimationTick;
+
             LoadPersistedState();
             ApplyAccentAndTheme(_settings.Theme, _settings.Accent);
             SyncSettingsToControls();
@@ -133,6 +141,7 @@ namespace StudyZone
             _focusBlinkRestoreTimer.Stop();
             _continuousRenderTimer.Stop();
             _zoomDebounceTimer.Stop();
+            _neonTimer.Stop();
             _renderCts?.Cancel();
             _pdfService.CancelPreload();
             _pdfService.Dispose();
@@ -222,7 +231,7 @@ namespace StudyZone
             _suppressUiEvents = true;
             try
             {
-                CmbReadingMode.SelectedIndex = Math.Max(0, Math.Min(6, _settings.ReadingModeIndex));
+                CmbReadingMode.SelectedIndex = Math.Max(0, Math.Min(9, _settings.ReadingModeIndex));
                 SldScrollSpeed.Value = Math.Max(1, Math.Min(10, _settings.ScrollSpeed));
                 TxtSpeedVal.Text = _settings.ScrollSpeed.ToString();
                 SldBrightness.Value = _settings.Brightness;
@@ -406,6 +415,9 @@ namespace StudyZone
                 4 => ReadingMode.Sepia,
                 5 => ReadingMode.Grayscale,
                 6 => ReadingMode.Custom,
+                7 => ReadingMode.SoftAmberNight,
+                8 => ReadingMode.MintCalm,
+                9 => ReadingMode.TwilightBlue,
                 _ => ReadingMode.Original
             };
 
@@ -435,10 +447,108 @@ namespace StudyZone
             }
         }
 
+        private void EnsureNeonBrushes()
+        {
+            if (_neonBorderBrush == null)
+            {
+                _neonBorderBrush = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 1)
+                };
+                _neonBorderBrush.GradientStops.Add(new GradientStop(Color.FromRgb(0, 245, 255), 0.0));
+                _neonBorderBrush.GradientStops.Add(new GradientStop(Color.FromRgb(168, 85, 247), 0.33));
+                _neonBorderBrush.GradientStops.Add(new GradientStop(Color.FromRgb(255, 46, 151), 0.66));
+                _neonBorderBrush.GradientStops.Add(new GradientStop(Color.FromRgb(57, 255, 20), 1.0));
+            }
+            if (_neonHaloBrush == null)
+            {
+                _neonHaloBrush = new LinearGradientBrush
+                {
+                    StartPoint = new Point(1, 0),
+                    EndPoint = new Point(0, 1)
+                };
+                _neonHaloBrush.GradientStops.Add(new GradientStop(Color.FromArgb(145, 0, 245, 255), 0.0));
+                _neonHaloBrush.GradientStops.Add(new GradientStop(Color.FromArgb(145, 255, 46, 151), 0.5));
+                _neonHaloBrush.GradientStops.Add(new GradientStop(Color.FromArgb(145, 57, 255, 20), 1.0));
+            }
+        }
+
+        private void OnNeonAnimationTick(object sender, EventArgs e)
+        {
+            if (_settings.Theme != "neon" || _neonBorderBrush == null || _neonHaloBrush == null)
+            {
+                _neonTimer.Stop();
+                return;
+            }
+
+            _neonPhase += 0.09;
+            double twoPi = Math.PI * 2.0;
+
+            // Smooth rotating gradient direction (DJ moving light orbit around every button)
+            double cx = 0.5 + 0.5 * Math.Cos(_neonPhase);
+            double cy = 0.5 + 0.5 * Math.Sin(_neonPhase);
+            _neonBorderBrush.StartPoint = new Point(cx, cy);
+            _neonBorderBrush.EndPoint = new Point(1.0 - cx, 1.0 - cy);
+            _neonHaloBrush.StartPoint = new Point(1.0 - cy, cx);
+            _neonHaloBrush.EndPoint = new Point(cy, 1.0 - cx);
+
+            // Subtle RGB DJ hue rotation + gentle flickering intensity (easy on eyes, futuristic vibe)
+            double flicker = 0.78 + 0.22 * Math.Sin(_neonPhase * 2.7);
+            byte haloA = (byte)Math.Max(90, Math.Min(210, Math.Round(175 * flicker)));
+
+            Color c0 = HsvToRgb((_neonPhase * 52.0) % 360.0, 0.96, 1.0);
+            Color c1 = HsvToRgb((_neonPhase * 52.0 + 95.0) % 360.0, 0.95, 1.0);
+            Color c2 = HsvToRgb((_neonPhase * 52.0 + 190.0) % 360.0, 0.96, 1.0);
+            Color c3 = HsvToRgb((_neonPhase * 52.0 + 285.0) % 360.0, 0.92, 1.0);
+
+            _neonBorderBrush.GradientStops[0].Color = c0;
+            _neonBorderBrush.GradientStops[1].Color = c1;
+            _neonBorderBrush.GradientStops[2].Color = c2;
+            _neonBorderBrush.GradientStops[3].Color = c3;
+
+            _neonHaloBrush.GradientStops[0].Color = Color.FromArgb(haloA, c1.R, c1.G, c1.B);
+            _neonHaloBrush.GradientStops[1].Color = Color.FromArgb(haloA, c2.R, c2.G, c2.B);
+            _neonHaloBrush.GradientStops[2].Color = Color.FromArgb(haloA, c0.R, c0.G, c0.B);
+            _ = twoPi;
+        }
+
+        private static Color HsvToRgb(double h, double s, double v)
+        {
+            h = ((h % 360.0) + 360.0) % 360.0;
+            double c = v * s;
+            double x = c * (1.0 - Math.Abs(((h / 60.0) % 2.0) - 1.0));
+            double m = v - c;
+            double r1 = 0, g1 = 0, b1 = 0;
+
+            if (h < 60) { r1 = c; g1 = x; }
+            else if (h < 120) { r1 = x; g1 = c; }
+            else if (h < 180) { g1 = c; b1 = x; }
+            else if (h < 240) { g1 = x; b1 = c; }
+            else if (h < 300) { r1 = x; b1 = c; }
+            else { r1 = c; b1 = x; }
+
+            return Color.FromRgb(
+                (byte)Math.Round((r1 + m) * 255.0),
+                (byte)Math.Round((g1 + m) * 255.0),
+                (byte)Math.Round((b1 + m) * 255.0));
+        }
+
+        private void AnimateSmoothTransition(UIElement target)
+        {
+            if (target == null || !_isReady) return;
+            var fade = new System.Windows.Media.Animation.DoubleAnimation(0.76, 1.0, TimeSpan.FromMilliseconds(160))
+            {
+                EasingFunction = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut }
+            };
+            target.BeginAnimation(OpacityProperty, fade);
+        }
+
         private void ApplyAccentAndTheme(string mode, string accent)
         {
             _settings.Theme = mode;
             _settings.Accent = accent;
+            var res = Application.Current.Resources;
 
             Color accentColor = accent switch
             {
@@ -447,84 +557,189 @@ namespace StudyZone
                 "emerald" => Color.FromRgb(16, 185, 129),
                 "amber" => Color.FromRgb(245, 158, 11),
                 "rose" => Color.FromRgb(244, 63, 94),
-                _ => Color.FromRgb(14, 165, 233)
+                _ => Color.FromRgb(37, 99, 235)
             };
-
-            Color accentText = accent == "amber" || ((mode == "dark" || mode == "neon") && accent == "cyan")
-                ? Color.FromRgb(8, 16, 26)
-                : Colors.White;
 
             if (mode == "day")
             {
-                Application.Current.Resources["BgBrush"] = new LinearGradientBrush(Color.FromRgb(219, 234, 254), Color.FromRgb(237, 244, 255), 35);
-                SetBrush("BgBrushAlt", Color.FromArgb(220, 243, 248, 255));
-                SetBrush("PanelBrush", Color.FromArgb(210, 244, 249, 255));
-                SetBrush("GlassBrush", Color.FromArgb(224, 242, 248, 255));
-                SetBrush("GlassBorderBrush", Color.FromArgb(145, accentColor.R, accentColor.G, accentColor.B));
-                SetBrush("CardBrush", Color.FromArgb(222, 255, 255, 255));
-                SetBrush("BorderBrushSoft", Color.FromArgb(52, 14, 116, 144));
-                SetBrush("TextPrimary", Color.FromRgb(12, 22, 38));
-                SetBrush("TextMuted", Color.FromRgb(71, 85, 105));
-                Application.Current.Resources["StageBrush"] = new LinearGradientBrush(Color.FromRgb(203, 219, 242), Color.FromRgb(220, 232, 248), 55);
-                SetBrush("AccentBrush", accentColor);
-                SetBrush("AccentSoftBrush", Color.FromArgb(36, accentColor.R, accentColor.G, accentColor.B));
-                SetBrush("AccentTextBrush", accentText);
+                // Theme 1: Day Mode — White background, Blue transparent buttons & popups, Black text
+                _neonTimer.Stop();
+                SetBrush("BgBrush", Color.FromRgb(255, 255, 255));
+                SetBrush("BgBrushAlt", Color.FromRgb(248, 251, 255));
+                SetBrush("PanelBrush", Color.FromArgb(242, 250, 252, 255));
+                SetBrush("GlassBrush", Color.FromArgb(228, 239, 246, 255));
+                SetBrush("GlassBorderBrush", Color.FromArgb(140, 37, 99, 235));
+                SetBrush("CardBrush", Color.FromArgb(246, 255, 255, 255));
+                SetBrush("CardHoverBrush", Color.FromArgb(240, 235, 244, 255));
+                SetBrush("BorderBrushSoft", Color.FromArgb(62, 37, 99, 235));
+                SetBrush("TextPrimary", Color.FromRgb(15, 23, 42));
+                SetBrush("TextMuted", Color.FromRgb(51, 65, 85));
+                res["StageBrush"] = new LinearGradientBrush(Color.FromRgb(241, 245, 249), Color.FromRgb(226, 236, 252), 55);
+                SetBrush("AccentBrush", Color.FromRgb(37, 99, 235));
+                SetBrush("AccentSoftBrush", Color.FromArgb(34, 37, 99, 235));
+                SetBrush("AccentTextBrush", Colors.White);
+
+                // Blue transparent glass buttons
+                SetBrush("ButtonBgBrush", Color.FromArgb(44, 37, 99, 235));
+                SetBrush("ButtonHoverBgBrush", Color.FromArgb(88, 37, 99, 235));
+                SetBrush("ButtonBorderBrush", Color.FromArgb(145, 37, 99, 235));
+                SetBrush("ButtonHoverBorderBrush", Color.FromRgb(29, 78, 216));
+                SetBrush("ButtonHaloBrush", Color.FromArgb(72, 59, 130, 246));
+                SetBrush("ButtonTextBrush", Color.FromRgb(10, 20, 42));
+                SetBrush("AccentBtnBgBrush", Color.FromArgb(215, 37, 99, 235));
+                SetBrush("AccentBtnHoverBgBrush", Color.FromArgb(242, 29, 78, 216));
+                SetBrush("AccentBtnBorderBrush", Color.FromArgb(180, 96, 165, 250));
+                SetBrush("AccentBtnTextBrush", Colors.White);
+                SetBrush("NavHoverBgBrush", Color.FromArgb(42, 37, 99, 235));
+                SetBrush("NavBorderBrush", Color.FromArgb(100, 37, 99, 235));
             }
             else if (mode == "color")
             {
-                Application.Current.Resources["BgBrush"] = new LinearGradientBrush(Color.FromRgb(186, 230, 253), Color.FromRgb(233, 213, 255), 40);
-                SetBrush("BgBrushAlt", Color.FromArgb(188, 255, 255, 255));
-                SetBrush("PanelBrush", Color.FromArgb(196, 245, 249, 255));
-                SetBrush("GlassBrush", Color.FromArgb(216, 240, 247, 255));
-                Color ca = accent == "sapphire" ? Color.FromRgb(124, 58, 237) : accentColor;
-                SetBrush("GlassBorderBrush", Color.FromArgb(160, ca.R, ca.G, ca.B));
-                SetBrush("CardBrush", Color.FromArgb(212, 255, 255, 255));
-                SetBrush("BorderBrushSoft", Color.FromArgb(110, 255, 255, 255));
-                SetBrush("TextPrimary", Color.FromRgb(15, 23, 42));
-                SetBrush("TextMuted", Color.FromRgb(64, 78, 102));
-                Application.Current.Resources["StageBrush"] = new LinearGradientBrush(Color.FromRgb(184, 214, 248), Color.FromRgb(218, 198, 248), 50);
-                SetBrush("AccentBrush", ca);
-                SetBrush("AccentSoftBrush", Color.FromArgb(44, ca.R, ca.G, ca.B));
-                SetBrush("AccentTextBrush", Colors.White);
+                // Theme 3: Color Mode (RGB) — Multicolor RGB gradient background & distinct stylish gradient buttons
+                _neonTimer.Stop();
+                var bgRgb = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+                bgRgb.GradientStops.Add(new GradientStop(Color.FromRgb(12, 22, 62), 0.0));
+                bgRgb.GradientStops.Add(new GradientStop(Color.FromRgb(59, 23, 108), 0.38));
+                bgRgb.GradientStops.Add(new GradientStop(Color.FromRgb(124, 19, 87), 0.72));
+                bgRgb.GradientStops.Add(new GradientStop(Color.FromRgb(13, 100, 114), 1.0));
+                res["BgBrush"] = bgRgb;
+
+                var stageRgb = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+                stageRgb.GradientStops.Add(new GradientStop(Color.FromRgb(10, 18, 48), 0.0));
+                stageRgb.GradientStops.Add(new GradientStop(Color.FromRgb(42, 18, 76), 0.55));
+                stageRgb.GradientStops.Add(new GradientStop(Color.FromRgb(11, 70, 86), 1.0));
+                res["StageBrush"] = stageRgb;
+
+                SetBrush("BgBrushAlt", Color.FromArgb(205, 24, 18, 56));
+                SetBrush("PanelBrush", Color.FromArgb(208, 20, 18, 52));
+                SetBrush("GlassBrush", Color.FromArgb(224, 24, 18, 58));
+                SetBrush("GlassBorderBrush", Color.FromArgb(170, 236, 72, 153));
+                SetBrush("CardBrush", Color.FromArgb(198, 24, 22, 60));
+                SetBrush("CardHoverBrush", Color.FromArgb(226, 42, 28, 84));
+                SetBrush("BorderBrushSoft", Color.FromArgb(100, 192, 132, 252));
+                SetBrush("TextPrimary", Color.FromRgb(250, 252, 255));
+                SetBrush("TextMuted", Color.FromRgb(220, 230, 255));
+                SetBrush("AccentBrush", Color.FromRgb(34, 211, 238));
+                SetBrush("AccentSoftBrush", Color.FromArgb(56, 236, 72, 153));
+                SetBrush("AccentTextBrush", Color.FromRgb(10, 16, 36));
+
+                // Distinct stylish RGB gradient buttons
+                var btnGrad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+                btnGrad.GradientStops.Add(new GradientStop(Color.FromArgb(150, 6, 182, 212), 0.0));
+                btnGrad.GradientStops.Add(new GradientStop(Color.FromArgb(165, 139, 92, 246), 0.5));
+                btnGrad.GradientStops.Add(new GradientStop(Color.FromArgb(155, 236, 72, 153), 1.0));
+                res["ButtonBgBrush"] = btnGrad;
+
+                var btnHoverGrad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+                btnHoverGrad.GradientStops.Add(new GradientStop(Color.FromArgb(220, 34, 211, 238), 0.0));
+                btnHoverGrad.GradientStops.Add(new GradientStop(Color.FromArgb(225, 168, 85, 247), 0.5));
+                btnHoverGrad.GradientStops.Add(new GradientStop(Color.FromArgb(220, 244, 114, 182), 1.0));
+                res["ButtonHoverBgBrush"] = btnHoverGrad;
+
+                var borderGrad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0) };
+                borderGrad.GradientStops.Add(new GradientStop(Color.FromRgb(56, 189, 248), 0.0));
+                borderGrad.GradientStops.Add(new GradientStop(Color.FromRgb(244, 114, 182), 0.5));
+                borderGrad.GradientStops.Add(new GradientStop(Color.FromRgb(52, 211, 153), 1.0));
+                res["ButtonBorderBrush"] = borderGrad;
+                SetBrush("ButtonHoverBorderBrush", Colors.White);
+                res["ButtonHaloBrush"] = borderGrad;
+                SetBrush("ButtonTextBrush", Colors.White);
+
+                res["AccentBtnBgBrush"] = btnHoverGrad;
+                res["AccentBtnHoverBgBrush"] = btnGrad;
+                SetBrush("AccentBtnBorderBrush", Color.FromArgb(200, 255, 255, 255));
+                SetBrush("AccentBtnTextBrush", Colors.White);
+                SetBrush("NavHoverBgBrush", Color.FromArgb(72, 168, 85, 247));
+                SetBrush("NavBorderBrush", Color.FromArgb(145, 34, 211, 238));
             }
             else if (mode == "neon")
             {
-                Application.Current.Resources["BgBrush"] = new LinearGradientBrush(Color.FromRgb(5, 10, 22), Color.FromRgb(24, 9, 44), 45);
-                SetBrush("BgBrushAlt", Color.FromArgb(228, 11, 18, 36));
-                SetBrush("PanelBrush", Color.FromArgb(218, 10, 17, 34));
-                SetBrush("GlassBrush", Color.FromArgb(226, 9, 16, 32));
-                Color na = accent == "sapphire" ? Color.FromRgb(34, 211, 238) : accentColor;
-                SetBrush("GlassBorderBrush", Color.FromArgb(175, na.R, na.G, na.B));
-                SetBrush("CardBrush", Color.FromArgb(214, 15, 24, 46));
-                SetBrush("BorderBrushSoft", Color.FromArgb(125, na.R, na.G, na.B));
-                SetBrush("TextPrimary", Color.FromRgb(236, 254, 255));
-                SetBrush("TextMuted", Color.FromRgb(148, 200, 220));
-                Application.Current.Resources["StageBrush"] = new LinearGradientBrush(Color.FromRgb(4, 7, 16), Color.FromRgb(14, 7, 26), 55);
+                // Theme 4: Neon Mode — Lightly dark futuristic gaming style with live moving RGB DJ button lights!
+                EnsureNeonBrushes();
+
+                var bgNeon = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+                bgNeon.GradientStops.Add(new GradientStop(Color.FromRgb(18, 20, 38), 0.0));
+                bgNeon.GradientStops.Add(new GradientStop(Color.FromRgb(28, 22, 54), 0.55));
+                bgNeon.GradientStops.Add(new GradientStop(Color.FromRgb(14, 30, 48), 1.0));
+                res["BgBrush"] = bgNeon;
+
+                var stageNeon = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+                stageNeon.GradientStops.Add(new GradientStop(Color.FromRgb(14, 16, 32), 0.0));
+                stageNeon.GradientStops.Add(new GradientStop(Color.FromRgb(22, 16, 42), 1.0));
+                res["StageBrush"] = stageNeon;
+
+                SetBrush("BgBrushAlt", Color.FromArgb(228, 20, 24, 46));
+                SetBrush("PanelBrush", Color.FromArgb(222, 18, 21, 42));
+                SetBrush("GlassBrush", Color.FromArgb(232, 20, 22, 44));
+                res["GlassBorderBrush"] = _neonBorderBrush;
+                SetBrush("CardBrush", Color.FromArgb(218, 24, 28, 54));
+                SetBrush("CardHoverBrush", Color.FromArgb(238, 34, 30, 68));
+                SetBrush("BorderBrushSoft", Color.FromArgb(120, 0, 245, 255));
+                SetBrush("TextPrimary", Color.FromRgb(242, 253, 255));
+                SetBrush("TextMuted", Color.FromRgb(175, 212, 232));
+                Color na = accent == "sapphire" ? Color.FromRgb(0, 245, 255) : accentColor;
                 SetBrush("AccentBrush", na);
-                SetBrush("AccentSoftBrush", Color.FromArgb(52, na.R, na.G, na.B));
-                SetBrush("AccentTextBrush", Color.FromRgb(4, 16, 26));
+                SetBrush("AccentSoftBrush", Color.FromArgb(56, na.R, na.G, na.B));
+                SetBrush("AccentTextBrush", Color.FromRgb(6, 14, 26));
+
+                // Live animated RGB DJ moving border & halo around ALL buttons
+                SetBrush("ButtonBgBrush", Color.FromArgb(185, 22, 24, 52));
+                SetBrush("ButtonHoverBgBrush", Color.FromArgb(225, 38, 28, 76));
+                res["ButtonBorderBrush"] = _neonBorderBrush;
+                SetBrush("ButtonHoverBorderBrush", Colors.White);
+                res["ButtonHaloBrush"] = _neonHaloBrush;
+                SetBrush("ButtonTextBrush", Color.FromRgb(245, 254, 255));
+
+                var neonAccentFill = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+                neonAccentFill.GradientStops.Add(new GradientStop(Color.FromArgb(220, 0, 215, 245), 0.0));
+                neonAccentFill.GradientStops.Add(new GradientStop(Color.FromArgb(220, 168, 85, 247), 1.0));
+                res["AccentBtnBgBrush"] = neonAccentFill;
+                res["AccentBtnHoverBgBrush"] = _neonBorderBrush;
+                res["AccentBtnBorderBrush"] = _neonBorderBrush;
+                SetBrush("AccentBtnTextBrush", Colors.White);
+                SetBrush("NavHoverBgBrush", Color.FromArgb(62, 0, 245, 255));
+                res["NavBorderBrush"] = _neonBorderBrush;
+
+                _neonTimer.Start();
             }
-            else // dark water glass
+            else
             {
-                Application.Current.Resources["BgBrush"] = new LinearGradientBrush(Color.FromRgb(10, 15, 26), Color.FromRgb(17, 27, 46), 45);
-                SetBrush("BgBrushAlt", Color.FromArgb(226, 18, 26, 40));
-                SetBrush("PanelBrush", Color.FromArgb(216, 16, 23, 36));
-                SetBrush("GlassBrush", Color.FromArgb(228, 14, 22, 36));
-                Color da = accent == "sapphire" ? Color.FromRgb(56, 189, 248) : accentColor;
-                SetBrush("GlassBorderBrush", Color.FromArgb(128, da.R, da.G, da.B));
-                SetBrush("CardBrush", Color.FromArgb(218, 22, 32, 48));
-                SetBrush("BorderBrushSoft", Color.FromArgb(52, 255, 255, 255));
-                SetBrush("TextPrimary", Color.FromRgb(242, 247, 255));
-                SetBrush("TextMuted", Color.FromRgb(152, 170, 196));
-                SetBrush("StageBrush", Color.FromRgb(7, 11, 18));
-                SetBrush("AccentBrush", da);
-                SetBrush("AccentSoftBrush", Color.FromArgb(44, da.R, da.G, da.B));
-                SetBrush("AccentTextBrush", Color.FromRgb(5, 16, 28));
+                // Theme 2: Dark Mode — Black/Dark background, Red transparent buttons & popups, White text
+                _neonTimer.Stop();
+                SetBrush("BgBrush", Color.FromRgb(9, 9, 13));
+                SetBrush("BgBrushAlt", Color.FromRgb(16, 16, 23));
+                SetBrush("PanelBrush", Color.FromArgb(232, 14, 14, 21));
+                SetBrush("GlassBrush", Color.FromArgb(236, 20, 12, 16));
+                SetBrush("GlassBorderBrush", Color.FromArgb(150, 239, 68, 68));
+                SetBrush("CardBrush", Color.FromArgb(228, 18, 18, 27));
+                SetBrush("CardHoverBrush", Color.FromArgb(240, 38, 16, 22));
+                SetBrush("BorderBrushSoft", Color.FromArgb(72, 248, 113, 113));
+                SetBrush("TextPrimary", Color.FromRgb(255, 255, 255));
+                SetBrush("TextMuted", Color.FromRgb(203, 213, 225));
+                SetBrush("StageBrush", Color.FromRgb(6, 6, 10));
+                SetBrush("AccentBrush", Color.FromRgb(239, 68, 68));
+                SetBrush("AccentSoftBrush", Color.FromArgb(48, 239, 68, 68));
+                SetBrush("AccentTextBrush", Colors.White);
+
+                // Red transparent glass buttons
+                SetBrush("ButtonBgBrush", Color.FromArgb(58, 239, 68, 68));
+                SetBrush("ButtonHoverBgBrush", Color.FromArgb(110, 239, 68, 68));
+                SetBrush("ButtonBorderBrush", Color.FromArgb(155, 248, 113, 113));
+                SetBrush("ButtonHoverBorderBrush", Color.FromRgb(254, 202, 202));
+                SetBrush("ButtonHaloBrush", Color.FromArgb(92, 239, 68, 68));
+                SetBrush("ButtonTextBrush", Colors.White);
+                SetBrush("AccentBtnBgBrush", Color.FromArgb(200, 220, 38, 38));
+                SetBrush("AccentBtnHoverBgBrush", Color.FromArgb(235, 239, 68, 68));
+                SetBrush("AccentBtnBorderBrush", Color.FromArgb(190, 254, 202, 202));
+                SetBrush("AccentBtnTextBrush", Colors.White);
+                SetBrush("NavHoverBgBrush", Color.FromArgb(52, 239, 68, 68));
+                SetBrush("NavBorderBrush", Color.FromArgb(130, 248, 113, 113));
             }
 
             if (IsLoaded)
             {
-                DwmHelper.ApplyWindowChrome(this, mode == "dark" || mode == "neon", mode == "color" || mode == "neon");
+                DwmHelper.ApplyWindowChrome(this, mode != "day", mode == "color" || mode == "neon");
+                AnimateSmoothTransition(Content as UIElement);
             }
         }
 
@@ -1202,6 +1417,24 @@ namespace StudyZone
                     title.Foreground = new SolidColorBrush(settings.CustomText);
                     body.Foreground = new SolidColorBrush(settings.CustomText);
                     break;
+                case ReadingMode.SoftAmberNight:
+                    surface.Background = new SolidColorBrush(Color.FromRgb(32, 24, 18));
+                    header.Foreground = new SolidColorBrush(Color.FromRgb(186, 152, 106));
+                    title.Foreground = new SolidColorBrush(Color.FromRgb(250, 228, 184));
+                    body.Foreground = new SolidColorBrush(Color.FromRgb(244, 218, 170));
+                    break;
+                case ReadingMode.MintCalm:
+                    surface.Background = new SolidColorBrush(Color.FromRgb(231, 243, 234));
+                    header.Foreground = new SolidColorBrush(Color.FromRgb(74, 107, 86));
+                    title.Foreground = new SolidColorBrush(Color.FromRgb(22, 46, 32));
+                    body.Foreground = new SolidColorBrush(Color.FromRgb(34, 58, 44));
+                    break;
+                case ReadingMode.TwilightBlue:
+                    surface.Background = new SolidColorBrush(Color.FromRgb(17, 26, 44));
+                    header.Foreground = new SolidColorBrush(Color.FromRgb(138, 165, 206));
+                    title.Foreground = new SolidColorBrush(Color.FromRgb(236, 242, 252));
+                    body.Foreground = new SolidColorBrush(Color.FromRgb(224, 234, 248));
+                    break;
                 default:
                     surface.Background = Brushes.White;
                     header.Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139));
@@ -1610,7 +1843,33 @@ namespace StudyZone
             if (!_isReady || _suppressUiEvents) return;
             _settings.ReadingModeIndex = CmbReadingMode.SelectedIndex;
             PersistState();
-            if (ReaderPanel.Visibility == Visibility.Visible) await RenderCurrentViewAsync(scrollToActivePage: false);
+            if (ReaderPanel.Visibility == Visibility.Visible)
+            {
+                await RenderCurrentViewAsync(scrollToActivePage: false);
+                AnimateSmoothTransition(ReaderScrollViewer);
+            }
+        }
+
+        private async void BtnQuickReadingMode_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button btn && btn.Tag is string tagStr && int.TryParse(tagStr, out int idx))
+            {
+                _settings.ReadingModeIndex = Math.Max(0, Math.Min(9, idx));
+                _suppressUiEvents = true;
+                CmbReadingMode.SelectedIndex = _settings.ReadingModeIndex;
+                _suppressUiEvents = false;
+                PersistState();
+                if (ReaderPanel.Visibility == Visibility.Visible)
+                {
+                    await RenderCurrentViewAsync(scrollToActivePage: false);
+                    AnimateSmoothTransition(ReaderScrollViewer);
+                }
+                else
+                {
+                    string modeName = (CmbReadingMode.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "Selected";
+                    MessageBox.Show("Reading mode updated to: " + modeName, "Study Zone", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+            }
         }
 
         private async void BtnQuickInvert_Click(object sender, RoutedEventArgs e)
